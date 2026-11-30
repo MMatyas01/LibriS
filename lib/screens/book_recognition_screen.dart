@@ -1,3 +1,4 @@
+// lib/screens/book_recognition_screen.dart
 import 'dart:async';
 import 'dart:io';
 import 'package:camera/camera.dart';
@@ -9,6 +10,9 @@ import 'package:image_picker/image_picker.dart';
 
 import '../theme/app_colors.dart';
 import 'book_details_screen.dart';
+
+// Keresési módok
+enum ScanMode { cover, titlePage, isbn }
 
 class BookRecognitionScreen extends StatefulWidget {
   final Function(int)? onNavigateToTab;
@@ -32,7 +36,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
   late final TextRecognizer _textRecognizer;
 
   // UI állapotok
-  bool _isScanningInsidePage = false;
+  ScanMode _currentMode = ScanMode.cover;
   bool _isProcessing = false;
   String _statusText = 'No book identified yet';
 
@@ -132,16 +136,13 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
         .replaceAll(RegExp(r'[íìîï]'), 'i')
         .replaceAll(RegExp(r'[óòôöő]'), 'o')
         .replaceAll(RegExp(r'[úùûüű]'), 'u')
-        .replaceAll(RegExp(r'[^a-z0-9\s]'), '') 
-        .replaceAll(RegExp(r'\s+'), ' ')        
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
 
   List<String> _getWords(String text) {
-    return _normalizeText(text)
-        .split(' ')
-        .where((w) => w.length >= 3)
-        .toList();
+    return _normalizeText(text).split(' ').where((w) => w.length >= 3).toList();
   }
 
   int _levenshtein(String s, String t) {
@@ -182,7 +183,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
 
   Future<void> _captureAndRecognize() async {
     if (_controller == null || !_controller!.value.isInitialized) return;
-    
+
     try {
       final XFile image = await _controller!.takePicture();
       await _processImage(File(image.path));
@@ -198,7 +199,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
     final ImagePicker picker = ImagePicker();
     try {
       final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-      
+
       if (image != null) {
         await _processImage(File(image.path));
       }
@@ -213,7 +214,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
   Future<void> _processImage(File imageFile) async {
     setState(() {
       _isProcessing = true;
-      _statusText = 'Processing image...';
+      _statusText = 'Analyzing...';
     });
 
     try {
@@ -226,21 +227,30 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
       if (extractedText.isEmpty) {
         setState(() {
           _isProcessing = false;
-          _statusText = 'No text found';
+          _statusText = 'No text found on image';
         });
-        _showScanInsideDialog('');
         return;
       }
 
-      final Map<String, dynamic>? foundBook =
-          await _searchBookInFirestore(extractedText);
+      Map<String, dynamic>? foundBook;
+
+      // Módtól függő keresés
+      if (_currentMode == ScanMode.isbn) {
+        foundBook = await _searchByIsbn(extractedText);
+      } else if (_currentMode == ScanMode.titlePage) {
+        foundBook = await _searchByText(extractedText);
+      } else {
+        // Cover mód: először ISBN-t próbál, ha nem megy, akkor szöveget
+        foundBook = await _searchByIsbn(extractedText) ??
+            await _searchByText(extractedText);
+      }
 
       if (foundBook == null) {
         setState(() {
           _isProcessing = false;
           _statusText = 'No matching book found';
         });
-        _showScanInsideDialog(extractedText);
+        _showNotFoundDialog();
         return;
       }
 
@@ -260,14 +270,52 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
     }
   }
 
-  Future<Map<String, dynamic>?> _searchBookInFirestore(String text) async {
-    final booksRef = FirebaseFirestore.instance.collection('books');
+  /// Robusztus ISBN kinyerő
+  String? _extractIsbn(String text) {
+    final candidates = RegExp(r'[\dXx][\dXx\-\s]{8,16}[\dXx]')
+        .allMatches(text)
+        .map((m) => m.group(0)!)
+        .toList();
 
-    final isbnMatch = RegExp(r'\b(?:97[89])?\d{9,13}\b').firstMatch(text);
-    if (isbnMatch != null) {
-      final isbn = isbnMatch.group(0);
-      final snapshot =
-          await booksRef.where('isbn', isEqualTo: isbn).limit(1).get();
+    for (final candidate in candidates) {
+      final digits =
+          candidate.replaceAll(RegExp(r'[^0-9Xx]'), '').toUpperCase();
+
+      if (digits.length == 13 && RegExp(r'^97[89]\d{10}$').hasMatch(digits)) {
+        return digits;
+      }
+      if (digits.length == 10 && RegExp(r'^\d{9}[\dX]$').hasMatch(digits)) {
+        return digits;
+      }
+    }
+
+    return null;
+  }
+
+  /// Keresés ISBN alapján (hibrid: szerver, majd cache fallback)
+  Future<Map<String, dynamic>?> _searchByIsbn(String text) async {
+    final booksRef = FirebaseFirestore.instance.collection('books');
+    final isbn = _extractIsbn(text);
+
+    if (isbn == null) return null;
+
+    // 1. Pontos egyezés (szerverről, fallback cache-re)
+    try {
+      var snapshot = await booksRef
+          .where('isbn', isEqualTo: isbn)
+          .limit(1)
+          .get(const GetOptions(source: Source.server));
+      if (snapshot.docs.isNotEmpty) {
+        final data = snapshot.docs.first.data();
+        data['id'] = snapshot.docs.first.id;
+        return data;
+      }
+    } catch (e) {
+      // Ha nincs net, próbáljuk cache-ből
+      var snapshot = await booksRef
+          .where('isbn', isEqualTo: isbn)
+          .limit(1)
+          .get(const GetOptions(source: Source.cache));
       if (snapshot.docs.isNotEmpty) {
         final data = snapshot.docs.first.data();
         data['id'] = snapshot.docs.first.id;
@@ -275,10 +323,71 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
       }
     }
 
+    // 2. Kötőjelezett formátum
+    if (isbn.length == 13) {
+      final formatted = '${isbn.substring(0, 3)}-${isbn.substring(3, 4)}-'
+          '${isbn.substring(4, 7)}-${isbn.substring(7, 12)}-${isbn.substring(12)}';
+
+      try {
+        var snapshot = await booksRef
+            .where('isbn', isEqualTo: formatted)
+            .limit(1)
+            .get(const GetOptions(source: Source.server));
+        if (snapshot.docs.isNotEmpty) {
+          final data = snapshot.docs.first.data();
+          data['id'] = snapshot.docs.first.id;
+          return data;
+        }
+      } catch (e) {
+        var snapshot = await booksRef
+            .where('isbn', isEqualTo: formatted)
+            .limit(1)
+            .get(const GetOptions(source: Source.cache));
+        if (snapshot.docs.isNotEmpty) {
+          final data = snapshot.docs.first.data();
+          data['id'] = snapshot.docs.first.id;
+          return data;
+        }
+      }
+    }
+
+    // 3. Tisztított összehasonlítás (fallback)
+    QuerySnapshot<Map<String, dynamic>> allBooks;
+    try {
+      allBooks = await booksRef.get(const GetOptions(source: Source.server));
+    } catch (e) {
+      allBooks = await booksRef.get(const GetOptions(source: Source.cache));
+    }
+
+    for (final doc in allBooks.docs) {
+      final storedIsbn = (doc.data()['isbn'] ?? '').toString();
+      final cleanStoredIsbn =
+          storedIsbn.replaceAll(RegExp(r'[^0-9Xx]'), '').toUpperCase();
+
+      if (cleanStoredIsbn == isbn) {
+        final data = doc.data();
+        data['id'] = doc.id;
+        return data;
+      }
+    }
+
+    return null;
+  }
+
+  /// Keresés szöveg (cím/szerző) alapján (hibrid: szerver, majd cache fallback)
+  Future<Map<String, dynamic>?> _searchByText(String text) async {
+    final booksRef = FirebaseFirestore.instance.collection('books');
     final ocrWords = _getWords(text);
     if (ocrWords.isEmpty) return null;
 
-    final allBooksSnapshot = await booksRef.get();
+    QuerySnapshot<Map<String, dynamic>> allBooksSnapshot;
+    try {
+      allBooksSnapshot =
+          await booksRef.get(const GetOptions(source: Source.server));
+    } catch (e) {
+      allBooksSnapshot =
+          await booksRef.get(const GetOptions(source: Source.cache));
+    }
 
     for (final doc in allBooksSnapshot.docs) {
       final data = doc.data();
@@ -292,7 +401,9 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
             matchedTitleWords++;
           }
         }
-        if (matchedTitleWords / titleWords.length >= 0.7) {
+        final ratio = matchedTitleWords / titleWords.length;
+
+        if (ratio >= 0.7) {
           data['id'] = doc.id;
           return data;
         }
@@ -305,7 +416,9 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
             matchedAuthorWords++;
           }
         }
-        if (matchedAuthorWords / authorWords.length >= 0.7) {
+        final ratio = matchedAuthorWords / authorWords.length;
+
+        if (ratio >= 0.7) {
           data['id'] = doc.id;
           return data;
         }
@@ -356,10 +469,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
           children: [
             Text(
               book['title'] ?? 'Unknown Title',
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
             const SizedBox(height: 4),
             Text(book['author'] ?? 'Unknown Author'),
@@ -392,7 +502,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
               foregroundColor: Colors.white,
             ),
             onPressed: () {
-              Navigator.pop(dialogContext); 
+              Navigator.pop(dialogContext);
               Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -400,7 +510,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                     bookId: book['id'],
                     bookData: book,
                     currentStatus: status,
-                    onNavigateToTab: widget.onNavigateToTab ?? (index) {}, 
+                    onNavigateToTab: widget.onNavigateToTab ?? (index) {},
                   ),
                 ),
               );
@@ -412,43 +522,13 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
     );
   }
 
-  void _showScanInsideDialog(String extractedText) {
+  void _showNotFoundDialog() {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Book not found'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'We couldn\'t read the cover or find it in our catalogue. Would you like to scan the title page instead?',
-              ),
-              if (extractedText.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                const Text(
-                  'Text we found (Debug):',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.grey[200],
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    extractedText,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+        content: const Text(
+          'We couldn\'t find a matching book. Would you like to try again with a different mode?',
         ),
         actions: [
           TextButton(
@@ -459,11 +539,10 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
             onPressed: () {
               Navigator.pop(context);
               setState(() {
-                _isScanningInsidePage = true;
-                _statusText = 'Point at the title page';
+                _statusText = 'No book identified yet';
               });
             },
-            child: const Text('Scan Inside Page'),
+            child: const Text('Try Again'),
           ),
         ],
       ),
@@ -475,9 +554,21 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
   @override
   Widget build(BuildContext context) {
     final screenSize = MediaQuery.of(context).size;
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final primaryColor = Theme.of(context).primaryColor;
-    final textColor = isDarkMode ? Colors.white : Colors.black;
+    const Color onCameraTextColor = Colors.white;
+
+    // A kamera előnézet szövege a választott módtól függ
+    String frameGuideText;
+    switch (_currentMode) {
+      case ScanMode.cover:
+        frameGuideText = 'KEEP THE WHOLE COVER IN FRAME';
+        break;
+      case ScanMode.titlePage:
+        frameGuideText = 'KEEP THE TITLE PAGE IN FRAME';
+        break;
+      case ScanMode.isbn:
+        frameGuideText = 'KEEP THE ISBN IN FRAME';
+        break;
+    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -501,13 +592,11 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                     child: CircularProgressIndicator(color: Colors.white),
                   ),
           ),
-
           Positioned.fill(
             child: Container(
               color: Colors.black.withValues(alpha: 0.4),
             ),
           ),
-
           SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -522,7 +611,8 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           IconButton(
-                            icon: Icon(Icons.arrow_back, color: textColor),
+                            icon: const Icon(Icons.arrow_back,
+                                color: onCameraTextColor),
                             onPressed: () => Navigator.pop(context),
                           ),
                           Expanded(
@@ -531,18 +621,9 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                                 Text(
                                   'Recognize a book',
                                   style: TextStyle(
-                                    color: textColor,
+                                    color: onCameraTextColor,
                                     fontSize: screenSize.width * 0.05,
                                     fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                SizedBox(height: screenSize.height * 0.005),
-                                Text(
-                                  'Point your camera at a book cover. We\'ll look for a match in the catalogue.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: textColor.withValues(alpha: 0.8),
-                                    fontSize: screenSize.width * 0.03,
                                   ),
                                 ),
                               ],
@@ -551,11 +632,34 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                           IconButton(
                             icon: Icon(
                               _isFlashOn ? Icons.flash_on : Icons.flash_off,
-                              color: _isFlashOn ? Colors.yellow : textColor,
+                              color: _isFlashOn
+                                  ? Colors.yellow
+                                  : onCameraTextColor,
                             ),
                             onPressed: _toggleFlash,
                           ),
                         ],
+                      ),
+                    ),
+
+                    // Módválasztó sáv
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: constraints.maxWidth * 0.04,
+                        vertical: constraints.maxHeight * 0.01,
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _buildModeChip('Cover', ScanMode.cover),
+                            SizedBox(width: screenSize.width * 0.02),
+                            _buildModeChip('Title Page', ScanMode.titlePage),
+                            SizedBox(width: screenSize.width * 0.02),
+                            _buildModeChip('ISBN', ScanMode.isbn),
+                          ],
+                        ),
                       ),
                     ),
 
@@ -588,6 +692,7 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                       ),
                       child: Column(
                         children: [
+                          // Dinamikus "KEEP ... IN FRAME" panel
                           Container(
                             padding: EdgeInsets.symmetric(
                               vertical: screenSize.height * 0.01,
@@ -599,11 +704,9 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                                   screenSize.width * 0.05),
                             ),
                             child: Text(
-                              _isScanningInsidePage
-                                  ? 'KEEP THE TITLE PAGE IN FRAME'
-                                  : 'KEEP THE WHOLE COVER IN FRAME',
+                              frameGuideText,
                               style: TextStyle(
-                                color: Colors.white,
+                                color: onCameraTextColor,
                                 fontSize: screenSize.width * 0.03,
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: 1.2,
@@ -613,10 +716,11 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
 
                           SizedBox(height: constraints.maxHeight * 0.03),
 
+                          // Státusz szöveg
                           Text(
                             _statusText,
                             style: TextStyle(
-                              color: textColor.withValues(alpha: 0.7),
+                              color: onCameraTextColor.withValues(alpha: 0.9),
                               fontSize: screenSize.width * 0.035,
                             ),
                           ),
@@ -628,10 +732,11 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                             children: [
                               _buildActionButton(
                                 icon: Icons.photo_library,
-                                onTap: _isProcessing ? () {} : _pickImageFromGallery,
+                                onTap: _isProcessing
+                                    ? () {}
+                                    : _pickImageFromGallery,
                                 size: screenSize.width * 0.12,
                               ),
-
                               GestureDetector(
                                 onTap: _isProcessing || !_isCameraInitialized
                                     ? null
@@ -651,7 +756,8 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                                         ? SizedBox(
                                             width: screenSize.width * 0.08,
                                             height: screenSize.width * 0.08,
-                                            child: const CircularProgressIndicator(
+                                            child:
+                                                const CircularProgressIndicator(
                                               color: Colors.white,
                                               strokeWidth: 3,
                                             ),
@@ -661,13 +767,13 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
                                             height: screenSize.width * 0.15,
                                             decoration: BoxDecoration(
                                               shape: BoxShape.circle,
-                                              color: primaryColor,
+                                              color: Theme.of(context)
+                                                  .primaryColor,
                                             ),
                                           ),
                                   ),
                                 ),
                               ),
-
                               _buildActionButton(
                                 icon: Icons.flip_camera_ios,
                                 onTap: _switchCamera,
@@ -680,15 +786,16 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
 
                           TextButton(
                             onPressed: () {
-                              // JAVÍTVA: Visszalépés a DiscoverScreen-re
                               Navigator.pop(context);
                             },
                             child: Text(
                               'Search manually instead',
                               style: TextStyle(
-                                color: textColor.withValues(alpha: 0.8),
+                                color: onCameraTextColor.withValues(alpha: 0.9),
                                 fontSize: screenSize.width * 0.035,
                                 decoration: TextDecoration.underline,
+                                decorationColor:
+                                    onCameraTextColor.withValues(alpha: 0.9),
                               ),
                             ),
                           ),
@@ -701,6 +808,36 @@ class _BookRecognitionScreenState extends State<BookRecognitionScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildModeChip(String label, ScanMode mode) {
+    final isSelected = _currentMode == mode;
+    return ChoiceChip(
+      label: Text(label),
+      selected: isSelected,
+      showCheckmark: false,
+      onSelected: (selected) {
+        if (selected) {
+          setState(() {
+            _currentMode = mode;
+            _statusText = 'No book identified yet';
+          });
+        }
+      },
+      selectedColor: AppColors.forest,
+      labelStyle: TextStyle(
+        color: isSelected ? Colors.white : Colors.white70,
+        fontWeight: FontWeight.w600,
+        fontSize: 13,
+      ),
+      backgroundColor: Colors.black.withValues(alpha: 0.5),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: isSelected ? AppColors.forest : Colors.white30,
+        ),
       ),
     );
   }

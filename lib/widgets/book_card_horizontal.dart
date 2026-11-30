@@ -1,5 +1,6 @@
 // lib/widgets/book_card_horizontal.dart
 import 'package:flutter/material.dart';
+import '../utils/image_utils.dart'; // ÚJ IMPORT
 
 class BookCardHorizontal extends StatelessWidget {
   final String title;
@@ -50,28 +51,21 @@ class BookCardHorizontal extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Dinamikus méretű borítókép
+                    // Dinamikus méretű borítókép (MÓDOSÍTVA: base64)
                     SizedBox(
                       width: calculatedWidth,
                       child: AspectRatio(
-                        aspectRatio: 2 / 3, // Megtartja a klasszikus könyvborító arányt (pl. 80x120)
+                        aspectRatio: 2 / 3, // Megtartja a klasszikus könyvborító arányt
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: imageUrl != null && imageUrl!.isNotEmpty
-                              ? Image.network(
-                                  imageUrl!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return Container(
-                                      color: Colors.grey[300],
-                                      child: const Icon(Icons.book, color: Colors.grey),
-                                    );
-                                  },
-                                )
-                              : Container(
-                                  color: Colors.grey[300],
-                                  child: const Icon(Icons.book, color: Colors.grey),
-                                ),
+                          child: ImageUtils.imageOrFallback(
+                            base64: imageUrl,
+                            fit: BoxFit.cover,
+                            fallback: Container(
+                              color: Colors.grey[300],
+                              child: const Icon(Icons.book, color: Colors.grey),
+                            ),
+                          ),
                         ),
                       ),
                     ),
