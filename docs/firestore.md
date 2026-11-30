@@ -8,7 +8,7 @@ A regisztrált felhasználók profiljai. Az adatok inicializálása a regisztrá
 
 - `email` (String): A felhasználó e-mail címe.
 - `username` (String): Alapértelmezetten az e-mail `@` előtti része.
-- `profileImage` (String): Profilkép URL (jelenleg üres string).
+- `profileImage` (String): Profilkép **base64 kódolású** stringként tárolva.
 - `accountVisibility` (String): Alapértelmezetten 'public'. ('private' esetén a user nem tud lájkolni, kommentelni, és a neve "Anonymous"-ként jelenik meg másoknak).
 - `createdAt` (Timestamp): A regisztráció időpontja.
 - `readingGoal` (Integer | null): Éves olvasási cél.
@@ -17,7 +17,7 @@ A regisztrált felhasználók profiljai. Az adatok inicializálása a regisztrá
 
 A könyvek központi adatbázisa.
 
-- `title` (String), `author` (String), `coverUrl` (String), `description` (String), `genre` (String), `isbn` (String), `pageCount` (Integer), `publicationYear` (Timestamp), `publisher` (String).
+- `title` (String), `author` (String), `coverUrl` (String, **base64 kódolású**), `description` (String), `genre` (String), `isbn` (String), `pageCount` (Integer), `publicationYear` (Timestamp), `publisher` (String).
 
 ### `library_entries`
 
@@ -62,7 +62,7 @@ A felhasználók közötti üzenetváltás.
 
 ### `book_requests`
 
-Új könyvek kérése a központi katalógusba. A beküldött kérés még nem kerül be a `books` kollekcióba, azt adminisztrátor bírálja el.
+Új könyvek kérése a központi katalógusba. A beküldött kérés még nem kerül be a `books` kollekcióba, azt adminisztrátor bírálja el. **Jóváhagyás után a könyv bekerül a közös könyvtárba (Discover), ahonnan minden felhasználó elérheti.**
 
 - `userId` (String): A kérelmező UID-ja.
 - `proposedTitle` (String): A javasolt könyv címe (max. 200 karakter).
@@ -70,7 +70,7 @@ A felhasználók közötti üzenetváltás.
 - `isbn` (String | null): Opcionális ISBN szám (max. 20 karakter).
 - `publicationYear` (Integer | null): Opcionális kiadási év (1000-2100 között).
 - `publisher` (String | null): Opcionális kiadó (max. 200 karakter).
-- `imageUrl` (String | null): Opcionális borítókép URL (max. 500 karakter).
+- `imageUrl` (String | null): Opcionális borítókép (**base64 kódolású** string, max. 1 300 000 karakter).
 - `status` (String): 'pending', 'approved', 'rejected' vagy 'cancelled'.
 - `createdAt` (Timestamp): A kérés beküldésének időpontja.
 - `reviewedAt` (Timestamp | null): Az elbírálás időpontja (amíg nincs elbírálva, addig null).
@@ -412,7 +412,7 @@ service cloud.firestore {
                             request.resource.data.bookCoverUrl
                                 is string
                             && request.resource.data.bookCoverUrl
-                                .size() <= 1000
+                                .size() <= 1300000
                           )
                         )
                       )
@@ -517,7 +517,7 @@ service cloud.firestore {
                         request.resource.data.imageUrl
                             is string
                         && request.resource.data.imageUrl.size()
-                            <= 500
+                            <= 1300000
                       )
                     );
 

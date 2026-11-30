@@ -33,7 +33,7 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
 
   int _readingGoal = 12;
   
-  // ÚJ: Stream feliratkozás a valós idejű frissítéshez
+  //Stream feliratkozás a valós idejű frissítéshez
   StreamSubscription? _librarySubscription;
 
   @override

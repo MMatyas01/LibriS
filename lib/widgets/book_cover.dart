@@ -1,5 +1,7 @@
+// lib/widgets/book_cover.dart
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
+import '../utils/image_utils.dart'; // ÚJ IMPORT
 
 class BookCover extends StatelessWidget {
   final String? imageUrl;
@@ -32,21 +34,16 @@ class BookCover extends StatelessWidget {
           ],
         ),
         clipBehavior: Clip.antiAlias,
-        child: imageUrl != null && imageUrl!.isNotEmpty
-            ? Image.network(
-                imageUrl!,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => const Icon(
-                  Icons.menu_book,
-                  color: AppColors.forest,
-                  size: 32,
-                ),
-              )
-            : const Icon(
-                Icons.menu_book,
-                color: AppColors.forest,
-                size: 32,
-              ),
+        // MÓDOSÍTVA: base64 kezelés
+        child: ImageUtils.imageOrFallback(
+          base64: imageUrl,
+          fit: BoxFit.cover,
+          fallback: const Icon(
+            Icons.menu_book,
+            color: AppColors.forest,
+            size: 32,
+          ),
+        ),
       ),
     );
 

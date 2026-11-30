@@ -1,3 +1,4 @@
+// lib/screens/discover_screen.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -31,7 +32,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
-  // Módosítva: Átadjuk az onNavigateToTab-ot a felismerő képernyőnek!
   void _openBookRecognition() {
     Navigator.push(
       context,
@@ -51,7 +51,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       
-      // Lebegő kamera gomb a könyvfelismeréshez
       floatingActionButton: FloatingActionButton(
         onPressed: _openBookRecognition,
         backgroundColor: AppColors.forest,
@@ -120,11 +119,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             ),
             SizedBox(height: verticalGap),
 
-            // 2. Search Bar
+            // 2. Search Bar (MÓDOSÍTVA: hint szöveg)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: SearchBarWidget(
-                hintText: 'Search by title or author...',
+                hintText: 'Search by title, author, or description...', // ÚJ
                 trailingIcon: null,
                 onChanged: (value) {
                   setState(() {
@@ -212,10 +211,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                 (data['title'] ?? '').toString().toLowerCase();
                             final author =
                                 (data['author'] ?? '').toString().toLowerCase();
+                            // MÓDOSÍTVA: description is bekerült a keresésbe
+                            final description =
+                                (data['description'] ?? '').toString().toLowerCase();
 
                             if (_searchQuery.isEmpty) return true;
                             return title.contains(_searchQuery) ||
-                                author.contains(_searchQuery);
+                                author.contains(_searchQuery) ||
+                                description.contains(_searchQuery);
                           }).toList();
 
                           if (filteredBooks.isEmpty) {

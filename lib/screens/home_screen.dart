@@ -12,6 +12,7 @@ import '../widgets/book_card_horizontal.dart';
 import '../widgets/library_book_card.dart';
 import '../widgets/update_progress_sheet.dart';
 import '../theme/app_colors.dart';
+import '../utils/image_utils.dart';
 
 class HomeScreen extends StatefulWidget {
   final Function(int) onNavigateToTab;
@@ -31,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _username = 'Reader';
   String _initials = 'R';
+  String? _profileImageBase64;
 
   @override
   void initState() {
@@ -52,6 +54,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           _username = fetchedName;
           _initials = fetchedName.isNotEmpty ? fetchedName[0].toUpperCase() : 'R';
+          _profileImageBase64 = data['profileImage'] as String?; // ÚJ
         });
       }
     });
@@ -105,14 +108,12 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  // --- MÓDOSÍTOTT: Duplikátumok kiszűrése bookId alapján ---
   Stream<List<Map<String, dynamic>>> _librarySnapshot(String userId) {
     return _firestore
         .collection('library_entries')
         .where('userId', isEqualTo: userId)
         .snapshots()
         .asyncMap((snapshot) async {
-      // Map a duplikátumok kiszűréséhez: bookId -> a legjobb entry
       Map<String, Map<String, dynamic>> uniqueBooks = {};
 
       for (var doc in snapshot.docs) {
@@ -129,7 +130,6 @@ class _HomeScreenState extends State<HomeScreen> {
           if (!uniqueBooks.containsKey(bookId)) {
             uniqueBooks[bookId] = newEntry;
           } else {
-            // Prioritás: reading > want_to_read > finished
             int getPriority(String? status) {
               if (status == 'reading') return 3;
               if (status == 'want_to_read') return 2;
@@ -144,7 +144,6 @@ class _HomeScreenState extends State<HomeScreen> {
             if (getPriority(newStatus) > getPriority(existingStatus)) {
               uniqueBooks[bookId] = newEntry;
             } else if (getPriority(newStatus) == getPriority(existingStatus)) {
-              // Ha ugyanaz a prioritás, a frissebb lastReadAt nyer
               final existingTime = (existingEntry['lastReadAt'] as Timestamp?)?.toDate() ??
                   (existingEntry['addedAt'] as Timestamp?)?.toDate() ??
                   DateTime.fromMillisecondsSinceEpoch(0);
@@ -213,7 +212,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                   ),
-                  UserAvatar(initials: _initials, radius: 24),
+                    UserAvatar(
+                    initials: _initials,
+                    radius: 24,
+                    imageUrl: _profileImageBase64, // base64 string
+                  ),
                 ],
               ),
               const SizedBox(height: 32),
@@ -441,7 +444,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             }
                           }
 
-                          final imageUrl = book['coverUrl'];
                           final title = book['title'] ?? 'Unknown Title';
                           final author = book['author'] ?? 'Unknown Author';
                           final description = book['description'] ?? 'No description available.';
@@ -449,29 +451,21 @@ class _HomeScreenState extends State<HomeScreen> {
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // MÓDOSÍTVA: Base64 borító
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
-                                child: imageUrl != null && imageUrl.toString().isNotEmpty
-                                    ? Image.network(
-                                        imageUrl,
-                                        width: 80,
-                                        height: 120,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (context, error, stackTrace) {
-                                          return Container(
-                                            width: 80,
-                                            height: 120,
-                                            color: AppColors.sage,
-                                            child: const Icon(Icons.book, color: AppColors.forest),
-                                          );
-                                        },
-                                      )
-                                    : Container(
-                                        width: 80,
-                                        height: 120,
-                                        color: AppColors.sage,
-                                        child: const Icon(Icons.book, color: AppColors.forest),
-                                      ),
+                                child: SizedBox(
+                                  width: 80,
+                                  height: 120,
+                                  child: ImageUtils.imageOrFallback(
+                                    base64: book['coverUrl'] as String?,
+                                    fit: BoxFit.cover,
+                                    fallback: Container(
+                                      color: AppColors.sage,
+                                      child: const Icon(Icons.book, color: AppColors.forest),
+                                    ),
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 16),
                               Expanded(
