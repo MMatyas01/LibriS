@@ -11,8 +11,7 @@ class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
   @override
-  State<MainNavigationScreen> createState() =>
-      _MainNavigationScreenState();
+  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
@@ -42,7 +41,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,
-        children: _screens,
+        children: List<Widget>.generate(
+          _screens.length,
+          (int index) {
+            return HeroMode(
+              enabled: index == _selectedIndex,
+              child: _screens[index],
+            );
+          },
+        ),
       ),
       bottomNavigationBar: BottomNavbar(
         selectedIndex: _selectedIndex,

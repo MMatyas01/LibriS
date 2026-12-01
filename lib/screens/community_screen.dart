@@ -4,12 +4,16 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../models/reading_circle.dart';
 import '../models/user_search_result.dart';
+import '../services/reading_circle_service.dart';
 import '../services/user_search_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
 import 'messages_screen.dart';
+import 'reading_circle_details_screen.dart';
+import 'reading_circles_screen.dart';
 import 'review_details_screen.dart';
 
 class CommunityScreen extends StatefulWidget {
@@ -23,6 +27,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseAuth _firebaseAuth = FirebaseAuth.instance;
   final UserSearchService _userSearchService = UserSearchService();
+  final ReadingCircleService _circleService = ReadingCircleService();
   final TextEditingController _searchController = TextEditingController();
 
   Timer? _searchDebounce;
@@ -33,6 +38,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   List<_CommunityReader> _readers = <_CommunityReader>[];
   List<_CommunityReview> _reviews = <_CommunityReview>[];
+  List<ReadingCircle> _circles = <ReadingCircle>[];
   List<UserSearchResult> _searchResults = <UserSearchResult>[];
 
   @override
@@ -70,12 +76,15 @@ class _CommunityScreenState extends State<CommunityScreen> {
             .limit(30)
             .get(),
         _firestore.collection('reviews').get(),
+        _circleService.getPublicCircles(),
       ]);
 
       final QuerySnapshot<Map<String, dynamic>> userSnapshot =
           results[0] as QuerySnapshot<Map<String, dynamic>>;
       final QuerySnapshot<Map<String, dynamic>> reviewSnapshot =
           results[1] as QuerySnapshot<Map<String, dynamic>>;
+      final List<ReadingCircle> circles =
+          results[2] as List<ReadingCircle>;
 
       final Map<String, _CommunityReader> publicReaders =
           <String, _CommunityReader>{};
@@ -175,6 +184,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       setState(() {
         _readers = readers;
         _reviews = reviews;
+        _circles = circles.take(3).toList();
         _isLoading = false;
       });
     } on FirebaseException catch (error) {
@@ -285,6 +295,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  Future<void> _openReadingCircles() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const ReadingCirclesScreen(),
+      ),
+    );
+
+    if (mounted) {
+      await _loadCommunity();
+    }
+  }
+
+  Future<void> _openCircle(ReadingCircle circle) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ReadingCircleDetailsScreen(
+          circleId: circle.id,
+        ),
+      ),
+    );
+
+    if (mounted) {
+      await _loadCommunity();
+    }
+  }
+
   Future<void> _openReview(String reviewId) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -353,9 +389,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   horizontalPadding,
                   constraints.maxHeight * 0.04,
                 ),
-                child: FractionallySizedBox(
-                  widthFactor: widthFactor,
-                  child: Column(
+                child: Center(
+                  child: FractionallySizedBox(
+                    widthFactor: widthFactor,
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _CommunityHeader(onMessages: _openMessages),
@@ -427,6 +464,24 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             ),
                           ),
                         SizedBox(height: constraints.maxHeight * 0.025),
+                        _SectionTitle(
+                          title: 'Reading circles',
+                          actionText: 'See all',
+                          onAction: _openReadingCircles,
+                        ),
+                        SizedBox(height: constraints.maxHeight * 0.012),
+                        if (_circles.isEmpty)
+                          _ReadingCirclesEmptyCard(
+                            onOpen: _openReadingCircles,
+                          )
+                        else
+                          ..._circles.map(
+                            (circle) => _CommunityCircleCard(
+                              circle: circle,
+                              onTap: () => _openCircle(circle),
+                            ),
+                          ),
+                        SizedBox(height: constraints.maxHeight * 0.025),
                         const _SectionTitle(
                           title: 'Between the pages',
                           actionText: 'Latest',
@@ -451,6 +506,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       ],
                     ],
                   ),
+                ),
                 ),
               ),
             );
@@ -664,6 +720,147 @@ class _ReaderCard extends StatelessWidget {
               Icons.chat_bubble_outline,
               color: AppColors.forest,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CommunityCircleCard extends StatelessWidget {
+  const _CommunityCircleCard({
+    required this.circle,
+    required this.onTap,
+  });
+
+  final ReadingCircle circle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.inputBorder),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: const BoxDecoration(
+                  color: AppColors.sage,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.groups_outlined,
+                  color: AppColors.forest,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      circle.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.charcoal,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '${circle.genre} · ${circle.isPublic ? 'Public' : 'Private'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.secondary,
+                      ),
+                    ),
+                    if (circle.description.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        circle.description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.secondary,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.chevron_right,
+                color: AppColors.secondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReadingCirclesEmptyCard extends StatelessWidget {
+  const _ReadingCirclesEmptyCard({required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.inputBorder),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.groups_outlined,
+            size: 38,
+            color: AppColors.forest,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Find your reading circle',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: AppColors.charcoal,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Join a public circle or create a new group for readers with similar interests.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.secondary,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: onOpen,
+            icon: const Icon(Icons.arrow_forward),
+            label: const Text('Explore circles'),
           ),
         ],
       ),
