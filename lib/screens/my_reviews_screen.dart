@@ -31,15 +31,11 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
     final User? user = _firebaseAuth.currentUser;
 
     if (user == null) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      if (mounted) setState(() => _isLoading = false);
       return;
     }
 
-    if (mounted) {
-      setState(() => _isLoading = true);
-    }
+    if (mounted) setState(() => _isLoading = true);
 
     try {
       final QuerySnapshot<Map<String, dynamic>> ownReviewSnapshot =
@@ -86,12 +82,10 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
         ),
       );
 
-      ownReviews.sort(_compareNewestFirst);
-      commentedReviews.sort(_compareNewestFirst);
+      await _sortReviewsWithNewComments(ownReviews, user.uid);
+      await _sortReviewsWithNewComments(commentedReviews, user.uid);
 
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _ownReviews = ownReviews;
@@ -99,22 +93,69 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
         _isLoading = false;
       });
     } on FirebaseException catch (error) {
-      if (!mounted) {
-        return;
-      }
-
+      if (!mounted) return;
       setState(() => _isLoading = false);
       _showMessage(error.message ?? 'Unable to load your reviews.');
     } catch (_) {
-      if (!mounted) {
-        return;
-      }
-
+      if (!mounted) return;
       setState(() => _isLoading = false);
-      _showMessage(
-        'An unexpected error occurred while loading your reviews.',
-      );
+      _showMessage('An unexpected error occurred while loading your reviews.');
     }
+  }
+
+  Future<void> _sortReviewsWithNewComments(
+    List<_ReviewListItem> reviews,
+    String currentUserId,
+  ) async {
+    if (reviews.isEmpty) return;
+
+    final reviewIds = reviews.map((r) => r.id).toList();
+
+    // Egyetlen lekérdezéssel lekérjük az összes kommentet ezekhez a review-khoz
+    final commentsSnapshot = await _firestore
+        .collection('review_comments')
+        .where('reviewId', whereIn: reviewIds)
+        .orderBy('createdAt', descending: true)
+        .get();
+
+    final Map<String, List<Map<String, dynamic>>> commentsByReview = {};
+    for (final doc in commentsSnapshot.docs) {
+      final data = doc.data();
+      final reviewId = data['reviewId'] as String;
+      commentsByReview.putIfAbsent(reviewId, () => []).add(data);
+    }
+
+    final List<_ReviewListItem> updatedReviews = reviews.map((review) {
+      final comments = commentsByReview[review.id] ?? [];
+      bool hasNew = false;
+      if (comments.isNotEmpty) {
+        // Ha van olyan komment, amit nem én írtam, és még nem láttam
+        hasNew = comments.any((c) => 
+          c['userId'] != currentUserId && 
+          c['seenByReviewOwnerAt'] == null
+        );
+      }
+      return _ReviewListItem(
+        id: review.id,
+        data: review.data,
+        bookTitle: review.bookTitle,
+        hasNewComment: hasNew,
+      );
+    }).toList();
+
+    // Rendezés
+    updatedReviews.sort((a, b) {
+      if (a.hasNewComment != b.hasNewComment) {
+        return a.hasNewComment ? -1 : 1;
+      }
+      final aDate = a.data['createdAt'] as Timestamp?;
+      final bDate = b.data['createdAt'] as Timestamp?;
+      return (bDate?.millisecondsSinceEpoch ?? 0)
+          .compareTo(aDate?.millisecondsSinceEpoch ?? 0);
+    });
+
+    reviews.clear();
+    reviews.addAll(updatedReviews);
   }
 
   Future<List<_ReviewListItem>> _buildReviewItems(
@@ -166,18 +207,6 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
     );
   }
 
-  int _compareNewestFirst(
-    _ReviewListItem first,
-    _ReviewListItem second,
-  ) {
-    final Timestamp? firstTimestamp = first.data['createdAt'] as Timestamp?;
-    final Timestamp? secondTimestamp = second.data['createdAt'] as Timestamp?;
-
-    return (secondTimestamp?.millisecondsSinceEpoch ?? 0).compareTo(
-      firstTimestamp?.millisecondsSinceEpoch ?? 0,
-    );
-  }
-
   Future<void> _openReview(String reviewId) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -215,7 +244,7 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
                       emptyTitle: 'No reviews yet',
                       emptyDescription: 'Reviews you write will appear here.',
                       reviews: _ownReviews,
-                      showActions: true,
+                      showActions: false,
                       initiallyExpanded: true,
                       onReviewTap: _openReview,
                     ),
@@ -236,6 +265,20 @@ class _MyReviewsScreenState extends State<MyReviewsScreen> {
       ),
     );
   }
+}
+
+class _ReviewListItem {
+  _ReviewListItem({
+    required this.id,
+    required this.data,
+    required this.bookTitle,
+    this.hasNewComment = false,
+  });
+
+  final String id;
+  final Map<String, dynamic> data;
+  final String bookTitle;
+  final bool hasNewComment;
 }
 
 class _CollapsibleReviewSection extends StatefulWidget {
@@ -343,12 +386,14 @@ class _CollapsibleReviewSectionState
                     )
                   : Column(
                       children: widget.reviews.map((review) {
+                        // A ReviewCard most már maga kezeli a "New comment" címkét
                         return ReviewCard(
                           reviewId: review.id,
                           review: review.data,
                           showBookTitle: true,
                           bookTitle: review.bookTitle,
-                          showActions: widget.showActions,
+                          showActions: false,
+                          hasNewComment: review.hasNewComment,
                           onTap: () => widget.onReviewTap(review.id),
                         );
                       }).toList(),
@@ -406,16 +451,4 @@ class _EmptyReviewSection extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ReviewListItem {
-  const _ReviewListItem({
-    required this.id,
-    required this.data,
-    required this.bookTitle,
-  });
-
-  final String id;
-  final Map<String, dynamic> data;
-  final String bookTitle;
 }

@@ -1,7 +1,10 @@
+// lib/widgets/update_progress_sheet.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/image_utils.dart'; // ÚJ IMPORT
 
 /// Közös bottom sheet az olvasási haladás frissítéséhez.
 ///
@@ -31,9 +34,23 @@ Future<bool> showUpdateProgressSheet({
     builder: (BuildContext sheetContext) {
       return StatefulBuilder(
         builder: (BuildContext innerContext, StateSetter setModalState) {
+          // Ha a könyv már be van fejezve, nem engedjük tovább állítani
+          final isFinished = currentStatus == 'finished' || currentPage >= totalPages;
+
+          // Élő előnézet számítása
+          final String pagesPreview;
+          final rawInput = pagesReadController.text.trim();
+          final parsedInput = int.tryParse(rawInput);
+          if (rawInput.isEmpty || parsedInput == null || parsedInput <= 0) {
+            pagesPreview = '';
+          } else {
+            final newPage = (currentPage + parsedInput).clamp(0, totalPages);
+            pagesPreview = 'You will reach page $newPage of $totalPages (today: +$parsedInput pages)';
+          }
+
           return Padding(
             padding: EdgeInsets.only(
-              bottom: MediaQuery.of(context).viewInsets.bottom,
+              bottom: MediaQuery.of(innerContext).viewInsets.bottom,
               left: 24.0,
               right: 24.0,
               top: 24.0,
@@ -49,107 +66,144 @@ Future<bool> showUpdateProgressSheet({
                       ?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 24),
-                Text(
-                  'Page ${sliderValue.toInt()} of $totalPages',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineSmall
-                      ?.copyWith(color: AppColors.forest),
-                ),
-                const SizedBox(height: 16),
-                Slider(
-                  value: sliderValue,
-                  min: 0,
-                  max: totalPages.toDouble(),
-                  divisions: totalPages > 0 ? totalPages : 1,
-                  label: sliderValue.round().toString(),
-                  activeColor: AppColors.forest,
-                  onChanged: (double value) {
-                    setModalState(() {
-                      sliderValue = value;
-                      pagesReadController.clear();
-                    });
-                  },
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: pagesReadController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'How many pages read today?',
-                    hintText: 'Adds to current page',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.menu_book),
+
+                if (isFinished) ...[
+                  const Text(
+                    'You have finished this book!',
+                    style: TextStyle(
+                      color: AppColors.forest,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
                   ),
-                  onChanged: (value) {
-                    final pagesRead = int.tryParse(value);
-                    if (pagesRead != null) {
+                ] else ...[
+                  Text(
+                    'Page ${sliderValue.toInt()} of $totalPages',
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineSmall
+                        ?.copyWith(color: AppColors.forest),
+                  ),
+                  const SizedBox(height: 16),
+                  Slider(
+                    value: sliderValue,
+                    // EZ A LÉNYEG: a jelenlegi oldaltól indul, csak felfelé mehet
+                    min: currentPage.toDouble(),
+                    max: totalPages.toDouble(),
+                    divisions: (totalPages - currentPage) > 0
+                        ? (totalPages - currentPage)
+                        : 1,
+                    label: sliderValue.round().toString(),
+                    activeColor: AppColors.forest,
+                    onChanged: (double value) {
+                      // Biztonsági háló: soha ne menjen a jelenlegi alá
+                      if (value < currentPage) return;
                       setModalState(() {
-                        final newTotal = (currentPage + pagesRead).toDouble();
-                        sliderValue =
-                            newTotal.clamp(0.0, totalPages.toDouble());
+                        sliderValue = value;
+                        // A manuális csúszkálás törli az inputot,
+                        // hogy ne legyen ellentmondás
+                        pagesReadController.clear();
                       });
-                    } else if (value.isEmpty) {
-                      setModalState(() {
-                        sliderValue = currentPage.toDouble();
-                      });
-                    }
-                  },
-                ),
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: pagesReadController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    // Hogy a billentyűzet ne takarja el
+                    scrollPadding: EdgeInsets.only(
+                      bottom: MediaQuery.of(innerContext).viewInsets.bottom + 80,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'How many pages read today?',
+                      hintText: 'Adds to current page',
+                      helperText: pagesPreview,
+                      helperStyle: const TextStyle(
+                        color: AppColors.forest,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.menu_book),
+                    ),
+                    onChanged: (value) {
+                      final pagesRead = int.tryParse(value);
+                      if (pagesRead != null && pagesRead > 0) {
+                        setModalState(() {
+                          final newTotal = (currentPage + pagesRead).toDouble();
+                          sliderValue = newTotal.clamp(
+                            currentPage.toDouble(),
+                            totalPages.toDouble(),
+                          );
+                        });
+                      } else if (value.isEmpty) {
+                        setModalState(() {
+                          sliderValue = currentPage.toDouble();
+                        });
+                      } else {
+                        // Csak frissítjük az előnézetet, hogy látszódjon
+                        setModalState(() {});
+                      }
+                    },
+                  ),
+                ],
+
                 const SizedBox(height: 24),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () async {
-                      final pageToSave = sliderValue.toInt();
-                      final isFinishing = pageToSave >= totalPages &&
-                          currentStatus != 'finished';
+                    onPressed: isFinished
+                        ? null
+                        : () async {
+                            final pageToSave = sliderValue.toInt();
+                            final isFinishing = pageToSave >= totalPages &&
+                                currentStatus != 'finished';
 
-                      try {
-                        final updateData = <String, dynamic>{
-                          'currentPage': pageToSave,
-                          'lastReadAt': FieldValue.serverTimestamp(),
-                        };
-                        if (isFinishing) {
-                          updateData['status'] = 'finished';
-                        }
+                            try {
+                              final updateData = <String, dynamic>{
+                                'currentPage': pageToSave,
+                                'lastReadAt': FieldValue.serverTimestamp(),
+                              };
+                              if (isFinishing) {
+                                updateData['status'] = 'finished';
+                              }
 
-                        await FirebaseFirestore.instance
-                            .collection('library_entries')
-                            .doc(entryId)
-                            .update(updateData);
+                              await FirebaseFirestore.instance
+                                  .collection('library_entries')
+                                  .doc(entryId)
+                                  .update(updateData);
 
-                        if (innerContext.mounted) {
-                          Navigator.of(innerContext).pop(true);
-                        }
+                              if (innerContext.mounted) {
+                                Navigator.of(innerContext).pop(true);
+                              }
 
-                        if (!context.mounted) return;
+                              if (!context.mounted) return;
 
-                        if (isFinishing) {
-                          _showCongratulationsDialog(
-                            context,
-                            bookTitle,
-                            coverUrl,
-                          );
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Progress saved successfully!'),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        debugPrint('Error saving progress: $e');
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Failed to save: $e'),
-                            backgroundColor: Colors.red,
-                          ),
-                        );
-                      }
-                    },
+                              if (isFinishing) {
+                                _showCongratulationsDialog(
+                                  context,
+                                  bookTitle,
+                                  coverUrl,
+                                );
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Progress saved successfully!'),
+                                    backgroundColor: Colors.green,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              debugPrint('Error saving progress: $e');
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Failed to save: $e'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                            }
+                          },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.forest,
                       foregroundColor: Colors.white,
@@ -158,9 +212,9 @@ Future<bool> showUpdateProgressSheet({
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: const Text(
-                      'Save Progress',
-                      style: TextStyle(fontSize: 16),
+                    child: Text(
+                      isFinished ? 'Book finished' : 'Save Progress',
+                      style: const TextStyle(fontSize: 16),
                     ),
                   ),
                 ),
@@ -207,27 +261,21 @@ void _showCongratulationsDialog(
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
+            // MÓDOSÍTVA: base64 borító
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: coverUrl != null && coverUrl.isNotEmpty
-                  ? Image.network(
-                      coverUrl,
-                      width: 100,
-                      height: 150,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        width: 100,
-                        height: 150,
-                        color: AppColors.sage,
-                        child: const Icon(Icons.book, color: AppColors.forest),
-                      ),
-                    )
-                  : Container(
-                      width: 100,
-                      height: 150,
-                      color: AppColors.sage,
-                      child: const Icon(Icons.book, color: AppColors.forest),
-                    ),
+              child: SizedBox(
+                width: 100,
+                height: 150,
+                child: ImageUtils.imageOrFallback(
+                  base64: coverUrl,
+                  fit: BoxFit.cover,
+                  fallback: Container(
+                    color: AppColors.sage,
+                    child: const Icon(Icons.book, color: AppColors.forest),
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             Text(

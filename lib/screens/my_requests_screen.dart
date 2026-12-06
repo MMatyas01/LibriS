@@ -1,8 +1,10 @@
+// lib/screens/my_requests_screen.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/image_utils.dart'; // ÚJ IMPORT
 
 class MyRequestsScreen extends StatefulWidget {
   const MyRequestsScreen({super.key});
@@ -249,6 +251,7 @@ class _RequestCard extends StatelessWidget {
     final status = (data['status'] as String?) ?? 'pending';
     final adminNote = data['adminNote'] as String?;
     final reviewedAt = data['reviewedAt'] as Timestamp?;
+    final String? imageBase64 = data['imageUrl'] as String?; // Base64 kép
 
     showDialog(
       context: context,
@@ -271,19 +274,35 @@ class _RequestCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                _detailRow('Book title',
-                    (data['proposedTitle'] as String?) ?? '—'),
-                _detailRow('Author',
-                    (data['proposedAuthor'] as String?) ?? '—'),
-                if (data['isbn'] != null)
-                  _detailRow('ISBN', data['isbn'] as String),
+                // A borítókép megjelenítése (base64 dekódolva), ha van
+                if (imageBase64 != null && imageBase64.isNotEmpty) ...[
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(
+                        width: 120, // Kisebb, mint a teljes szélesség
+                        height: 180, // Klasszikus borító arány
+                        child: ImageUtils.imageOrFallback(
+                          base64: imageBase64,
+                          fit: BoxFit.cover,
+                          fallback: Container(
+                            color: AppColors.sage,
+                            child: const Icon(Icons.book, color: AppColors.forest),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                _detailRow('Book title', (data['proposedTitle'] as String?) ?? '—'),
+                _detailRow('Author', (data['proposedAuthor'] as String?) ?? '—'),
+                if (data['isbn'] != null) _detailRow('ISBN', data['isbn'] as String),
                 if (data['publicationYear'] != null)
-                  _detailRow('Publication year',
-                      '${data['publicationYear']}'),
+                  _detailRow('Publication year', '${data['publicationYear']}'),
                 if (data['publisher'] != null)
                   _detailRow('Publisher', data['publisher'] as String),
-                if (data['imageUrl'] != null)
-                  _detailRow('Cover image URL', data['imageUrl'] as String),
+                
                 const Divider(height: 24),
                 Row(
                   children: [
@@ -320,7 +339,7 @@ class _RequestCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        const Text(
                           'ADMIN NOTE',
                           style: TextStyle(
                             color: AppColors.forest,

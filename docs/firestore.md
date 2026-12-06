@@ -8,7 +8,7 @@ A regisztrált felhasználók profiljai. Az adatok inicializálása a regisztrá
 
 - `email` (String): A felhasználó e-mail címe.
 - `username` (String): Alapértelmezetten az e-mail `@` előtti része.
-- `profileImage` (String): Profilkép URL (jelenleg üres string).
+- `profileImage` (String): Profilkép **base64 kódolású** stringként tárolva.
 - `accountVisibility` (String): Alapértelmezetten 'public'. ('private' esetén a user nem tud lájkolni, kommentelni, és a neve "Anonymous"-ként jelenik meg másoknak).
 - `createdAt` (Timestamp): A regisztráció időpontja.
 - `readingGoal` (Integer | null): Éves olvasási cél.
@@ -17,7 +17,7 @@ A regisztrált felhasználók profiljai. Az adatok inicializálása a regisztrá
 
 A könyvek központi adatbázisa.
 
-- `title` (String), `author` (String), `coverUrl` (String), `description` (String), `genre` (String), `isbn` (String), `pageCount` (Integer), `publicationYear` (Timestamp), `publisher` (String).
+- `title` (String), `author` (String), `coverUrl` (String, **base64 kódolású**), `description` (String), `genre` (String), `isbn` (String), `pageCount` (Integer), `publicationYear` (Timestamp), `publisher` (String).
 
 ### `library_entries`
 
@@ -47,13 +47,22 @@ A véleményekhez írt hozzászólások.
 
 ### `messages`
 
-A felhasználók közötti üzenetváltás (későbbre tervezett).
+A felhasználók közötti üzenetváltás.
 
-- `senderId` (String), `receiverId` (String), `content` (String), `sentAt` (Timestamp), `isRead` (Boolean).
+- `senderId` (String): Küldő UID-ja.
+- `receiverId` (String): Címzett UID-ja.
+- `content` (String): Az üzenet szövege (max. 2000 karakter).
+- `sentAt` (Timestamp): Küldés időpontja.
+- `isRead` (Boolean): Olvasott-e az üzenet.
+- `type` (String): Az üzenet típusa: 'text' vagy 'book'.
+- `bookId` (String | null): Megosztott könyv ID-ja (csak 'book' típus esetén).
+- `bookTitle` (String | null): Megosztott könyv címe (csak 'book' típus esetén).
+- `bookAuthor` (String | null): Megosztott könyv szerzője (csak 'book' típus esetén).
+- `bookCoverUrl` (String | null): Megosztott könyv borítóképe (csak 'book' típus esetén).
 
 ### `book_requests`
 
-Új könyvek kérése a központi katalógusba. A beküldött kérés még nem kerül be a `books` kollekcióba, azt adminisztrátor bírálja el.
+Új könyvek kérése a központi katalógusba. A beküldött kérés még nem kerül be a `books` kollekcióba, azt adminisztrátor bírálja el. **Jóváhagyás után a könyv bekerül a közös könyvtárba (Discover), ahonnan minden felhasználó elérheti.**
 
 - `userId` (String): A kérelmező UID-ja.
 - `proposedTitle` (String): A javasolt könyv címe (max. 200 karakter).
@@ -61,7 +70,7 @@ A felhasználók közötti üzenetváltás (későbbre tervezett).
 - `isbn` (String | null): Opcionális ISBN szám (max. 20 karakter).
 - `publicationYear` (Integer | null): Opcionális kiadási év (1000-2100 között).
 - `publisher` (String | null): Opcionális kiadó (max. 200 karakter).
-- `imageUrl` (String | null): Opcionális borítókép URL (max. 500 karakter).
+- `imageUrl` (String | null): Opcionális borítókép (**base64 kódolású** string, max. 1 300 000 karakter).
 - `status` (String): 'pending', 'approved', 'rejected' vagy 'cancelled'.
 - `createdAt` (Timestamp): A kérés beküldésének időpontja.
 - `reviewedAt` (Timestamp | null): Az elbírálás időpontja (amíg nincs elbírálva, addig null).
@@ -77,6 +86,7 @@ A Firestore-ban az összetett lekérdezésekhez (pl. szűrés + rendezés) egyed
 1. **`library_entries`**: `status` (Ascending), `userId` (Ascending), `addedAt` (Descending)
 2. **`reviews`**: `bookId` (Ascending), `createdAt` (Descending)
 3. **`review_comments`**: `reviewId` (Ascending), `createdAt` (Ascending)
+4. **`review_comments`**: `reviewId` (Ascending), `createdAt` (Descending)
 *(Megjegyzés: A `book_requests` kollekció a kliensoldali rendezést használja, ezért ahhoz nem szükséges összetett index.)*
 
 ---
@@ -106,7 +116,12 @@ service cloud.firestore {
 
     function isPublicUser(userId) {
       return userExists(userId)
-          && get(/databases/$(database)/documents/users/$(userId)).data.get('accountVisibility', 'private') == 'public';
+          && get(
+            /databases/$(database)/documents/users/$(userId)
+          ).data.get(
+            'accountVisibility',
+            'private'
+          ) == 'public';
     }
 
     function bookExists(bookId) {
@@ -121,15 +136,122 @@ service cloud.firestore {
       );
     }
 
-    // Books can be read by everyone.
+    // ÚJ: Review tulajdonos ellenőrzése
+    function isReviewOwner(reviewId) {
+      return reviewExists(reviewId)
+          && get(
+            /databases/$(database)/documents/reviews/$(reviewId)
+          ).data.userId == request.auth.uid;
+    }
+
+    /*
+     * Reading Circle helper functions
+     */
+
+    function circleExists(circleId) {
+      return exists(
+        /databases/$(database)/documents/reading_circles/$(circleId)
+      );
+    }
+
+    function circleData(circleId) {
+      return get(
+        /databases/$(database)/documents/reading_circles/$(circleId)
+      ).data;
+    }
+
+    function membershipDocumentId(
+      circleId,
+      userId
+    ) {
+      return circleId + '_' + userId;
+    }
+
+    function membershipExists(
+      circleId,
+      userId
+    ) {
+      return exists(
+        /databases/$(database)/documents/circle_members/$(membershipDocumentId(circleId, userId))
+      );
+    }
+
+    function membershipData(
+      circleId,
+      userId
+    ) {
+      return get(
+        /databases/$(database)/documents/circle_members/$(membershipDocumentId(circleId, userId))
+      ).data;
+    }
+
+    function isCircleMember(
+      circleId,
+      userId
+    ) {
+      return isSignedIn()
+          && membershipExists(
+            circleId,
+            userId
+          );
+    }
+
+    function isCurrentUserCircleMember(
+      circleId
+    ) {
+      return isSignedIn()
+          && isCircleMember(
+            circleId,
+            request.auth.uid
+          );
+    }
+
+    function isCircleOwner(circleId) {
+      return isSignedIn()
+          && circleExists(circleId)
+          && circleData(circleId).ownerId
+              == request.auth.uid;
+    }
+
+    function isCircleModerator(circleId) {
+      return isSignedIn()
+          && membershipExists(
+            circleId,
+            request.auth.uid
+          )
+          && membershipData(
+            circleId,
+            request.auth.uid
+          ).role == 'moderator';
+    }
+
+    function isCircleAdmin(circleId) {
+      return isCircleOwner(circleId)
+          || isCircleModerator(circleId);
+    }
+
+    function isValidCircleRole(role) {
+      return role == 'owner'
+          || role == 'moderator'
+          || role == 'member';
+    }
+
+    /*
+     * Books
+     */
+
     match /books/{bookId} {
       allow read: if true;
     }
 
-    // Users can manage their own library entries only.
+    /*
+     * Library entries
+     */
+
     match /library_entries/{entryId} {
       allow read: if isSignedIn()
-                  && request.auth.uid == resource.data.userId;
+                  && request.auth.uid
+                      == resource.data.userId;
 
       allow create: if isSignedIn()
                     && request.auth.uid
@@ -151,76 +273,113 @@ service cloud.firestore {
                         == resource.data.userId;
     }
 
-    // Users can access and update their own profile.
+    /*
+     * Users
+     */
+
     match /users/{userId} {
       allow create: if isCurrentUser(userId);
-      allow update, delete: if isCurrentUser(userId);
 
-      allow read: if isCurrentUser(userId) || (
-        isSignedIn() &&
-        isPublicUser(request.auth.uid) &&
-        resource.data.get('accountVisibility', 'private') == 'public'
-      );
+      allow update, delete:
+          if isCurrentUser(userId);
+
+      allow read: if isCurrentUser(userId)
+                  || (
+                    isSignedIn()
+                    && isPublicUser(
+                      request.auth.uid
+                    )
+                    && resource.data.get(
+                      'accountVisibility',
+                      'private'
+                    ) == 'public'
+                  );
     }
 
-    // Reviews are publicly readable.
+    /*
+     * Reviews
+     */
+
     match /reviews/{reviewId} {
       allow read: if true;
 
       allow create: if isSignedIn()
-                    && request.resource.data.keys().hasOnly([
-                      'userId',
-                      'bookId',
-                      'rating',
-                      'text',
-                      'createdAt',
-                      'updatedAt'
-                    ])
-                    && request.resource.data.userId
-                        == request.auth.uid
-                    && userExists(
-                      request.resource.data.userId
-                    )
-                    && bookExists(
-                      request.resource.data.bookId
-                    )
-                    && request.resource.data.rating
-                        is int
-                    && request.resource.data.rating >= 1
-                    && request.resource.data.rating <= 5
-                    && request.resource.data.text
-                        is string
-                    && request.resource.data.text.size()
-                        > 0
-                    && request.resource.data.text.size()
-                        <= 2000;
+              && request.resource.data.keys().hasOnly([
+                'reviewId',
+                'userId',
+                'text',
+                'createdAt',
+                'updatedAt',
+                'seenByReviewOwnerAt'
+              ])
+              && request.resource.data.userId
+                  == request.auth.uid
+              && reviewExists(
+                request.resource.data.reviewId
+              )
+              && request.resource.data.text
+                  is string
+              && request.resource.data.text.size()
+                  > 0
+              && request.resource.data.text.size()
+                  <= 1000
+              && request.resource.data.get(
+                'seenByReviewOwnerAt',
+                null
+              ) == null;
 
       allow update: if isSignedIn()
-                    && request.auth.uid
-                        == resource.data.userId
-                    && request.resource.data.userId
-                        == resource.data.userId
-                    && request.resource.data.bookId
-                        == resource.data.bookId
-                    && request.resource.data.createdAt
-                        == resource.data.createdAt
-                    && request.resource.data.rating
-                        is int
-                    && request.resource.data.rating >= 1
-                    && request.resource.data.rating <= 5
-                    && request.resource.data.text
-                        is string
-                    && request.resource.data.text.size()
-                        > 0
-                    && request.resource.data.text.size()
-                        <= 2000;
+              && (
+                // A review szerzője módosíthatja
+                // az értékelést és a szöveget.
+                (
+                  request.auth.uid
+                      == resource.data.userId
+                  && request.resource.data.userId
+                      == resource.data.userId
+                  && request.resource.data.bookId
+                      == resource.data.bookId
+                  && request.resource.data.createdAt
+                      == resource.data.createdAt
+                  && request.resource.data.rating
+                      is int
+                  && request.resource.data.rating >= 1
+                  && request.resource.data.rating <= 5
+                  && request.resource.data.text
+                      is string
+                  && request.resource.data.text.size()
+                      > 0
+                  && request.resource.data.text.size()
+                      <= 2000
+                )
+
+                ||
+
+                // Egy publikus, bejelentkezett user
+                // kizárólag a likedBy listát módosíthatja.
+                (
+                  isPublicUser(request.auth.uid)
+                  && request.resource.data.diff(
+                    resource.data
+                  ).affectedKeys().hasOnly([
+                    'likedBy'
+                  ])
+                  && request.resource.data.likedBy
+                      is list
+                  && request.resource.data.likedBy.size()
+                      <= 10000
+                )
+              );
 
       allow delete: if isSignedIn()
                     && request.auth.uid
                         == resource.data.userId;
     }
 
-    // Review comments are publicly readable.
+    /*
+     * Review comments
+     */
+
     match /review_comments/{commentId} {
       allow read: if true;
 
@@ -230,7 +389,8 @@ service cloud.firestore {
                       'userId',
                       'text',
                       'createdAt',
-                      'updatedAt'
+                      'updatedAt',
+                      'seenByReviewOwnerAt'
                     ])
                     && request.resource.data.userId
                         == request.auth.uid
@@ -242,8 +402,11 @@ service cloud.firestore {
                     && request.resource.data.text.size()
                         > 0
                     && request.resource.data.text.size()
-                        <= 1000;
+                        <= 1000
+                    // Alapértelmezetten null-nak kell lennie
+                    && request.resource.data.seenByReviewOwnerAt == null;
 
+      // 1. A komment írója szerkesztheti a szöveget
       allow update: if isSignedIn()
                     && request.auth.uid
                         == resource.data.userId
@@ -260,12 +423,21 @@ service cloud.firestore {
                     && request.resource.data.text.size()
                         <= 1000;
 
+      // 2. A review tulajdonosa beállíthatja a "seenByReviewOwnerAt" mezőt
+      // (Az időbélyeg értékét nem ellenőrizzük, mert a kliens FieldValue.serverTimestamp()-et küld)
+      allow update: if isSignedIn()
+                    && isReviewOwner(resource.data.reviewId)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenByReviewOwnerAt']);
+
       allow delete: if isSignedIn()
                     && request.auth.uid
                         == resource.data.userId;
     }
 
-    // Messages are visible only to the sender and receiver.
+    /*
+     * Private messages
+     */
+
     match /messages/{messageId} {
       allow read: if isSignedIn()
                   && (
@@ -281,23 +453,107 @@ service cloud.firestore {
                       'receiverId',
                       'content',
                       'sentAt',
-                      'isRead'
+                      'isRead',
+                      'type',
+                      'bookId',
+                      'bookTitle',
+                      'bookAuthor',
+                      'bookCoverUrl'
+                    ])
+                    && request.resource.data.keys().hasAll([
+                      'senderId',
+                      'receiverId',
+                      'content',
+                      'sentAt',
+                      'isRead',
+                      'type'
                     ])
                     && request.resource.data.senderId
                         == request.auth.uid
                     && request.resource.data.receiverId
+                        != request.auth.uid
+                    && request.resource.data.receiverId
                         is string
+                    && request.resource.data.receiverId.size()
+                        > 0
                     && userExists(
                       request.resource.data.receiverId
                     )
                     && request.resource.data.content
                         is string
                     && request.resource.data.content.size()
-                        > 0
-                    && request.resource.data.content.size()
                         <= 2000
                     && request.resource.data.isRead
-                        == false;
+                        == false
+                    && (
+                      request.resource.data.type
+                          == 'text'
+                      || request.resource.data.type
+                          == 'book'
+                    )
+                    && (
+                      request.resource.data.type
+                          != 'text'
+                      || (
+                        request.resource.data.content.size()
+                            > 0
+                        && !(
+                          'bookId'
+                          in request.resource.data
+                        )
+                        && !(
+                          'bookTitle'
+                          in request.resource.data
+                        )
+                        && !(
+                          'bookAuthor'
+                          in request.resource.data
+                        )
+                        && !(
+                          'bookCoverUrl'
+                          in request.resource.data
+                        )
+                      )
+                    )
+                    && (
+                      request.resource.data.type
+                          != 'book'
+                      || (
+                        request.resource.data.keys().hasAll([
+                          'bookId',
+                          'bookTitle',
+                          'bookAuthor',
+                          'bookCoverUrl'
+                        ])
+                        && request.resource.data.bookId
+                            is string
+                        && request.resource.data.bookId.size()
+                            > 0
+                        && bookExists(
+                          request.resource.data.bookId
+                        )
+                        && request.resource.data.bookTitle
+                            is string
+                        && request.resource.data.bookTitle.size()
+                            > 0
+                        && request.resource.data.bookTitle.size()
+                            <= 300
+                        && request.resource.data.bookAuthor
+                            is string
+                        && request.resource.data.bookAuthor.size()
+                            <= 300
+                        && (
+                          request.resource.data.bookCoverUrl
+                              == null
+                          || (
+                            request.resource.data.bookCoverUrl
+                                is string
+                            && request.resource.data.bookCoverUrl
+                                .size() <= 1300000
+                          )
+                        )
+                      )
+                    );
 
       allow update: if isSignedIn()
                     && request.auth.uid
@@ -308,14 +564,338 @@ service cloud.firestore {
                       'isRead'
                     ])
                     && request.resource.data.isRead
-                        is bool;
+                        == true;
 
       allow delete: if isSignedIn()
                     && request.auth.uid
                         == resource.data.senderId;
     }
 
-    // Book requests – a user submits a proposed book for admin review.
+    /*
+     * Reading Circles
+     */
+
+    match /reading_circles/{circleId} {
+      allow read: if isSignedIn()
+                  && (
+                    resource.data.isPublic
+                        == true
+                    || isCurrentUserCircleMember(
+                      circleId
+                    )
+                  );
+
+      allow create: if isSignedIn()
+                    && request.resource.data.keys().hasOnly([
+                      'name',
+                      'description',
+                      'genre',
+                      'ownerId',
+                      'activeBookId',
+                      'isPublic',
+                      'createdAt'
+                    ])
+                    && request.resource.data.keys().hasAll([
+                      'name',
+                      'description',
+                      'genre',
+                      'ownerId',
+                      'activeBookId',
+                      'isPublic',
+                      'createdAt'
+                    ])
+                    && request.resource.data.ownerId
+                        == request.auth.uid
+                    && request.resource.data.name
+                        is string
+                    && request.resource.data.name.size()
+                        >= 3
+                    && request.resource.data.name.size()
+                        <= 80
+                    && request.resource.data.description
+                        is string
+                    && request.resource.data.description.size()
+                        <= 500
+                    && request.resource.data.genre
+                        is string
+                    && request.resource.data.genre.size()
+                        > 0
+                    && request.resource.data.genre.size()
+                        <= 80
+                    && request.resource.data.isPublic
+                        is bool
+                    && request.resource.data.createdAt
+                        == request.time
+                    && (
+                      request.resource.data.activeBookId
+                          == null
+                      || (
+                        request.resource.data.activeBookId
+                            is string
+                        && request.resource.data.activeBookId.size()
+                            > 0
+                        && bookExists(
+                          request.resource.data.activeBookId
+                        )
+                      )
+                    );
+
+      allow update: if isCircleOwner(circleId)
+                    && request.resource.data.keys().hasOnly([
+                      'name',
+                      'description',
+                      'genre',
+                      'ownerId',
+                      'activeBookId',
+                      'isPublic',
+                      'createdAt'
+                    ])
+                    && request.resource.data.ownerId
+                        == resource.data.ownerId
+                    && request.resource.data.createdAt
+                        == resource.data.createdAt
+                    && request.resource.data.name
+                        is string
+                    && request.resource.data.name.size()
+                        >= 3
+                    && request.resource.data.name.size()
+                        <= 80
+                    && request.resource.data.description
+                        is string
+                    && request.resource.data.description.size()
+                        <= 500
+                    && request.resource.data.genre
+                        is string
+                    && request.resource.data.genre.size()
+                        > 0
+                    && request.resource.data.genre.size()
+                        <= 80
+                    && request.resource.data.isPublic
+                        is bool
+                    && (
+                      request.resource.data.activeBookId
+                          == null
+                      || (
+                        request.resource.data.activeBookId
+                            is string
+                        && request.resource.data.activeBookId.size()
+                            > 0
+                        && bookExists(
+                          request.resource.data.activeBookId
+                        )
+                      )
+                    );
+
+      allow delete: if isCircleOwner(circleId);
+    }
+
+    /*
+     * Reading Circle memberships
+     *
+     * Document ID:
+     * {circleId}_{userId}
+     */
+
+    match /circle_members/{membershipId} {
+      allow read: if isSignedIn()
+                  && (
+                    request.auth.uid
+                        == resource.data.userId
+                    || isCircleAdmin(
+                      resource.data.circleId
+                    )
+                    || (
+                      circleExists(
+                        resource.data.circleId
+                      )
+                      && circleData(
+                        resource.data.circleId
+                      ).isPublic == true
+                    )
+                    || isCurrentUserCircleMember(
+                      resource.data.circleId
+                    )
+                  );
+
+      allow create: if isSignedIn()
+                    && request.resource.data.keys().hasOnly([
+                      'circleId',
+                      'userId',
+                      'role',
+                      'joinedAt'
+                    ])
+                    && request.resource.data.keys().hasAll([
+                      'circleId',
+                      'userId',
+                      'role',
+                      'joinedAt'
+                    ])
+                    && membershipId
+                        == membershipDocumentId(
+                          request.resource.data.circleId,
+                          request.resource.data.userId
+                        )
+                    && userExists(
+                      request.resource.data.userId
+                    )
+                    && circleExists(
+                      request.resource.data.circleId
+                    )
+                    && request.resource.data.joinedAt
+                        == request.time
+                    && (
+                      (
+                        request.resource.data.userId
+                            == request.auth.uid
+                        && circleData(
+                          request.resource.data.circleId
+                        ).ownerId == request.auth.uid
+                        && request.resource.data.role
+                            == 'owner'
+                      )
+                      ||
+                      (
+                        request.resource.data.userId
+                            == request.auth.uid
+                        && circleData(
+                          request.resource.data.circleId
+                        ).isPublic == true
+                        && circleData(
+                          request.resource.data.circleId
+                        ).ownerId != request.auth.uid
+                        && request.resource.data.role
+                            == 'member'
+                      )
+                      ||
+                      (
+                        request.resource.data.userId
+                            != request.auth.uid
+                        && isCircleAdmin(
+                          request.resource.data.circleId
+                        )
+                        && request.resource.data.role
+                            == 'member'
+                      )
+                    );
+
+      allow update: if isCircleOwner(
+                      resource.data.circleId
+                    )
+                    && resource.data.role
+                        != 'owner'
+                    && request.resource.data.circleId
+                        == resource.data.circleId
+                    && request.resource.data.userId
+                        == resource.data.userId
+                    && request.resource.data.joinedAt
+                        == resource.data.joinedAt
+                    && isValidCircleRole(
+                      request.resource.data.role
+                    )
+                    && request.resource.data.role
+                        != 'owner';
+
+      allow delete: if isSignedIn()
+                    && resource.data.role
+                        != 'owner'
+                    && (
+                      request.auth.uid
+                          == resource.data.userId
+                      || isCircleAdmin(
+                        resource.data.circleId
+                      )
+                    );
+    }
+
+    /*
+     * Reading Circle group chat
+     */
+
+    match /circle_messages/{messageId} {
+      allow read: if isSignedIn()
+                  && isCircleMember(
+                    resource.data.circleId,
+                    request.auth.uid
+                  );
+
+      allow create: if isSignedIn()
+                    && request.resource.data.keys().hasOnly([
+                      'circleId',
+                      'senderId',
+                      'type',
+                      'content',
+                      'bookId',
+                      'sentAt'
+                    ])
+                    && request.resource.data.keys().hasAll([
+                      'circleId',
+                      'senderId',
+                      'type',
+                      'content',
+                      'bookId',
+                      'sentAt'
+                    ])
+                    && request.resource.data.senderId
+                        == request.auth.uid
+                    && circleExists(
+                      request.resource.data.circleId
+                    )
+                    && isCircleMember(
+                      request.resource.data.circleId,
+                      request.auth.uid
+                    )
+                    && request.resource.data.sentAt
+                        == request.time
+                    && request.resource.data.content
+                        is string
+                    && request.resource.data.content.size()
+                        <= 2000
+                    && (
+                      request.resource.data.type
+                          == 'text'
+                      || request.resource.data.type
+                          == 'book'
+                    )
+                    && (
+                      request.resource.data.type
+                          != 'text'
+                      || (
+                        request.resource.data.content.size()
+                            > 0
+                        && request.resource.data.bookId
+                            == null
+                      )
+                    )
+                    && (
+                      request.resource.data.type
+                          != 'book'
+                      || (
+                        request.resource.data.bookId
+                            is string
+                        && request.resource.data.bookId.size()
+                            > 0
+                        && bookExists(
+                          request.resource.data.bookId
+                        )
+                      )
+                    );
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+                    && (
+                      request.auth.uid
+                          == resource.data.senderId
+                      || isCircleAdmin(
+                        resource.data.circleId
+                      )
+                    );
+    }
+
+    /*
+     * Book requests
+     */
+
     match /book_requests/{requestId} {
       allow read: if isSignedIn()
                   && request.auth.uid
@@ -360,52 +940,73 @@ service cloud.firestore {
                         > 0
                     && request.resource.data.proposedAuthor.size()
                         <= 200
-                    && (request.resource.data.isbn
+                    && (
+                      request.resource.data.isbn
                           == null
-                        || (request.resource.data.isbn
-                              is string
-                            && request.resource.data.isbn.size()
-                              <= 20))
-                    && (request.resource.data.publicationYear
+                      || (
+                        request.resource.data.isbn
+                            is string
+                        && request.resource.data.isbn.size()
+                            <= 20
+                      )
+                    )
+                    && (
+                      request.resource.data.publicationYear
                           == null
-                        || (request.resource.data.publicationYear
-                              is int
-                            && request.resource.data.publicationYear
-                              >= 1000
-                            && request.resource.data.publicationYear
-                              <= 2100))
-                    && (request.resource.data.publisher
+                      || (
+                        request.resource.data.publicationYear
+                            is int
+                        && request.resource.data.publicationYear
+                            >= 1000
+                        && request.resource.data.publicationYear
+                            <= 2100
+                      )
+                    )
+                    && (
+                      request.resource.data.publisher
                           == null
-                        || (request.resource.data.publisher
-                              is string
-                            && request.resource.data.publisher.size()
-                              <= 200))
-                    && (request.resource.data.imageUrl
+                      || (
+                        request.resource.data.publisher
+                            is string
+                        && request.resource.data.publisher.size()
+                            <= 200
+                      )
+                    )
+                    && (
+                      request.resource.data.imageUrl
                           == null
-                        || (request.resource.data.imageUrl
-                              is string
-                            && request.resource.data.imageUrl.size()
-                              <= 500));
+                      || (
+                        request.resource.data.imageUrl
+                            is string
+                        && request.resource.data.imageUrl.size()
+                            <= 1300000
+                      )
+                    );
 
-      // Két engedélyezett update eset:
-      //   1) User visszavonja a saját pending kérését (status -> cancelled)
-      //   2) User "látott"-ként jelöli az elbírált kérést (seenByUserAt -> now)
       allow update: if isSignedIn()
                     && request.auth.uid
                         == resource.data.userId
                     && (
                       (
-                        resource.data.status == 'pending'
-                        && request.resource.data.diff(resource.data)
-                            .affectedKeys().hasOnly(['status'])
+                        resource.data.status
+                            == 'pending'
+                        && request.resource.data.diff(
+                          resource.data
+                        ).affectedKeys().hasOnly([
+                          'status'
+                        ])
                         && request.resource.data.status
                             == 'cancelled'
                       )
                       ||
                       (
-                        resource.data.reviewedAt != null
-                        && request.resource.data.diff(resource.data)
-                            .affectedKeys().hasOnly(['seenByUserAt'])
+                        resource.data.reviewedAt
+                            != null
+                        && request.resource.data.diff(
+                          resource.data
+                        ).affectedKeys().hasOnly([
+                          'seenByUserAt'
+                        ])
                         && request.resource.data.seenByUserAt
                             == request.time
                       )

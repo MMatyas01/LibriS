@@ -1,6 +1,8 @@
+// lib/widgets/user_avatar.dart
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/image_utils.dart'; // ÚJ IMPORT
 
 class UserAvatar extends StatelessWidget {
   const UserAvatar({
@@ -16,37 +18,23 @@ class UserAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String normalizedImageUrl =
-        imageUrl?.trim() ?? '';
-
-    final bool hasImage =
-        normalizedImageUrl.isNotEmpty;
+    final ImageProvider? provider = ImageUtils.providerFromBase64(imageUrl);
+    final bool hasImage = provider != null;
 
     return CircleAvatar(
       radius: radius,
       backgroundColor: AppColors.sage,
-      foregroundImage: hasImage
-          ? NetworkImage(normalizedImageUrl)
-          : null,
-      onForegroundImageError: hasImage
-          ? (
-              Object exception,
-              StackTrace? stackTrace,
-            ) {
-              debugPrint(
-                'Unable to load profile image: '
-                '$exception',
-              );
-            }
-          : null,
-      child: Text(
-        initials.toUpperCase(),
-        style: TextStyle(
-          color: AppColors.forest,
-          fontWeight: FontWeight.bold,
-          fontSize: radius * 0.8,
-        ),
-      ),
+      backgroundImage: provider,
+      child: hasImage
+          ? null
+          : Text(
+              initials.toUpperCase(),
+              style: TextStyle(
+                color: AppColors.forest,
+                fontWeight: FontWeight.bold,
+                fontSize: radius * 0.8,
+              ),
+            ),
     );
   }
 }

@@ -31,15 +31,17 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
   bool _isLoading = true;
   List<Map<String, dynamic>> _allLibraryData = [];
 
+  // A readingGoal most már nem sima int, hanem a streamből jön
   int _readingGoal = 12;
-  
-  // ÚJ: Stream feliratkozás a valós idejű frissítéshez
+
   StreamSubscription? _librarySubscription;
+  StreamSubscription? _userSubscription; // ÚJ: feliratkozás a user dokumentumra
 
   @override
   void initState() {
     super.initState();
     _listenToLibraryData();
+    _listenToUserData(); // ÚJ: a readingGoal valós idejű figyelése
     _searchController.addListener(() {
       setState(() {
         _searchQuery = _searchController.text;
@@ -49,38 +51,104 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
 
   @override
   void dispose() {
-    _librarySubscription?.cancel(); // Leiratkozás a memóriaszivárgás elkerüléséhez
+    _librarySubscription?.cancel();
+    _userSubscription?.cancel(); // ÚJ
     _searchController.dispose();
     super.dispose();
+  }
+
+  // ÚJ: A user dokumentum valós idejű figyelése (readingGoal miatt)
+  void _listenToUserData() {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return;
+
+    _userSubscription = _firestore
+        .collection('users')
+        .doc(currentUser.uid)
+        .snapshots()
+        .listen((snapshot) {
+      if (snapshot.exists && mounted) {
+        final data = snapshot.data();
+        if (data != null && data['readingGoal'] != null) {
+          setState(() {
+            _readingGoal = data['readingGoal'] as int;
+          });
+        }
+      }
+    });
+  }
+
+  Future<DocumentSnapshot<Map<String, dynamic>>> _getBookDoc(String bookId) async {
+    try {
+      return await _firestore
+          .collection('books')
+          .doc(bookId)
+          .get(const GetOptions(source: Source.server));
+    } catch (_) {
+      return await _firestore
+          .collection('books')
+          .doc(bookId)
+          .get(const GetOptions(source: Source.cache));
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchLibraryFromServer() async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return [];
+
+    QuerySnapshot<Map<String, dynamic>> snapshot;
+    try {
+      snapshot = await _firestore
+          .collection('library_entries')
+          .where('userId', isEqualTo: currentUser.uid)
+          .get(const GetOptions(source: Source.server));
+    } catch (e) {
+      debugPrint('Server fetch failed, falling back to cache: $e');
+      snapshot = await _firestore
+          .collection('library_entries')
+          .where('userId', isEqualTo: currentUser.uid)
+          .get(const GetOptions(source: Source.cache));
+    }
+
+    final List<Map<String, dynamic>> results = [];
+    for (final doc in snapshot.docs) {
+      final entry = doc.data();
+      final bookDoc = await _getBookDoc(entry['bookId'] as String);
+      if (bookDoc.exists) {
+        results.add({
+          'entryId': doc.id,
+          'entry': entry,
+          'book': bookDoc.data(),
+        });
+      }
+    }
+    return results;
   }
 
   void _listenToLibraryData() {
     final currentUser = _auth.currentUser;
     if (currentUser == null) return;
 
-    // Cél (readingGoal) lekérése a users kollekcióból (egyszeri)
-    _firestore.collection('users').doc(currentUser.uid).get().then((userDoc) {
-      if (userDoc.exists && mounted) {
-        final userData = userDoc.data();
-        if (userData != null && userData['readingGoal'] != null) {
-          setState(() {
-            _readingGoal = userData['readingGoal'] as int;
-          });
-        }
+    // Kezdeti adatok betöltése szerverről
+    _fetchLibraryFromServer().then((results) {
+      if (mounted) {
+        setState(() {
+          _allLibraryData = results;
+          _isLoading = false;
+        });
       }
     });
 
-    // Könyvtár valós idejű figyelése
+    // Valós idejű figyelés
     _librarySubscription = _firestore
         .collection('library_entries')
         .where('userId', isEqualTo: currentUser.uid)
         .snapshots()
-        .asyncMap((snapshot) async {
-          List<Map<String, dynamic>> results = [];
-          for (var doc in snapshot.docs) {
+        .listen((snapshot) async {
+          final List<Map<String, dynamic>> results = [];
+          for (final doc in snapshot.docs) {
             final entry = doc.data();
-            final bookDoc =
-                await _firestore.collection('books').doc(entry['bookId']).get();
+            final bookDoc = await _getBookDoc(entry['bookId'] as String);
             if (bookDoc.exists) {
               results.add({
                 'entryId': doc.id,
@@ -89,14 +157,28 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
               });
             }
           }
-          return results;
-        })
-        .listen((results) {
           if (mounted) {
-            setState(() {
-              _allLibraryData = results;
-              _isLoading = false;
+            final currentIds = _allLibraryData.map((e) => e['entryId']).toSet();
+            final newIds = results.map((e) => e['entryId']).toSet();
+            final bool idsChanged = currentIds.length != newIds.length ||
+                !currentIds.containsAll(newIds);
+
+            final bool contentChanged = results.any((newData) {
+              final existing = _allLibraryData.firstWhere(
+                (e) => e['entryId'] == newData['entryId'],
+                orElse: () => {},
+              );
+              if (existing.isEmpty) return true;
+              return existing['entry']['currentPage'] !=
+                  newData['entry']['currentPage'];
             });
+
+            if (idsChanged || contentChanged) {
+              setState(() {
+                _allLibraryData = results;
+                _isLoading = false;
+              });
+            }
           }
         });
   }
@@ -128,7 +210,6 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
       return true;
     }).toList();
 
-    // Csoportosítás a 'finished' szekciónál bookId alapján
     if (currentStatus == 'finished') {
       final grouped = <String, List<Map<String, dynamic>>>{};
       for (var item in filtered) {
@@ -197,9 +278,11 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
       }
       await batch.commit();
 
-      // A _fetchLibraryData() hívás törölve, mert a Stream automatikusan frissít!
-      
+      final updatedData = await _fetchLibraryFromServer();
       if (mounted) {
+        setState(() {
+          _allLibraryData = updatedData;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Book removed from library.')),
         );
@@ -258,10 +341,12 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
         'addedAt': FieldValue.serverTimestamp(),
         'lastReadAt': FieldValue.serverTimestamp(),
       });
-      
-      // A _fetchLibraryData() hívás törölve
-      
+
+      final updatedData = await _fetchLibraryFromServer();
       if (mounted) {
+        setState(() {
+          _allLibraryData = updatedData;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Added to Want to read.')),
         );
@@ -286,10 +371,12 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
         'currentPage': 0,
         'lastReadAt': FieldValue.serverTimestamp(),
       });
-      
-      // A _fetchLibraryData() hívás törölve
-      
+
+      final updatedData = await _fetchLibraryFromServer();
       if (mounted) {
+        setState(() {
+          _allLibraryData = updatedData;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Started reading!')),
         );
@@ -324,7 +411,15 @@ class _MyLibraryScreenState extends State<MyLibraryScreen> {
       coverUrl: coverUrl,
       currentStatus: status,
     );
-    // A _fetchLibraryData() hívás törölve, a sheet bezárásakor a stream már frissített
+
+    if (saved == true && mounted) {
+      final updatedData = await _fetchLibraryFromServer();
+      if (mounted) {
+        setState(() {
+          _allLibraryData = updatedData;
+        });
+      }
+    }
   }
 
   @override

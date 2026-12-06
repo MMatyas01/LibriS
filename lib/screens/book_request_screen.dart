@@ -1,9 +1,12 @@
+// lib/screens/book_request_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/image_utils.dart';
 
 class BookRequestScreen extends StatefulWidget {
   const BookRequestScreen({super.key});
@@ -14,13 +17,22 @@ class BookRequestScreen extends StatefulWidget {
 
 class _BookRequestScreenState extends State<BookRequestScreen> {
   final _formKey = GlobalKey<FormState>();
+  
+  // Gombok a mezők pozíciójának megtalálásához (Auto-scrollhoz)
+  final _imageKey = GlobalKey();
+  final _titleKey = GlobalKey<FormFieldState>();
+  final _authorKey = GlobalKey<FormFieldState>();
+  final _isbnKey = GlobalKey<FormFieldState>();
+  final _yearKey = GlobalKey<FormFieldState>();
+  final _publisherKey = GlobalKey<FormFieldState>();
+
   final _titleController = TextEditingController();
   final _authorController = TextEditingController();
   final _isbnController = TextEditingController();
   final _yearController = TextEditingController();
   final _publisherController = TextEditingController();
-  final _imageUrlController = TextEditingController();
 
+  String? _imageBase64;
   bool _isSubmitting = false;
 
   @override
@@ -30,18 +42,89 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
     _isbnController.dispose();
     _yearController.dispose();
     _publisherController.dispose();
-    _imageUrlController.dispose();
     super.dispose();
   }
 
-  String? _cleanOptional(String? value) {
-    final trimmed = value?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    return trimmed;
+  Future<void> _pickImage() async {
+    try {
+      final encoded = await ImageUtils.pickAndEncode(
+        source: ImageSource.gallery,
+        maxWidth: 600,
+        imageQuality: 70,
+      );
+
+      if (encoded == null) return;
+
+      if (!ImageUtils.fitsInDocument(encoded)) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Image is too large. Please pick a smaller one.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+
+      setState(() => _imageBase64 = encoded);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to pick image: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  // Segédfüggvény: odagördít egy adott widgethez
+  void _scrollToWidget(GlobalKey key) {
+    final context = key.currentContext;
+    if (context != null) {
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 300),
+        alignment: 0.1, // Kicsit feljebb görget, hogy látszódjon a felette lévő label is
+        curve: Curves.easeInOut,
+      );
+    }
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    // 1. Form mezők validálása
+    final isFormValid = _formKey.currentState!.validate();
+    
+    // 2. Kép ellenőrzése
+    final isImageValid = _imageBase64 != null;
+
+    // Ha bármi hiba van, odagördítünk a legelső hibás mezőhöz
+    if (!isFormValid || !isImageValid) {
+      if (!isImageValid) {
+        // Kép hiányzik -> odagördítünk a képhez és toast
+        _scrollToWidget(_imageKey);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please upload a cover image.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      } else {
+        // TextFormField hiba van -> megkeressük a legelső hibásat
+        if (!(_titleKey.currentState?.isValid ?? true)) {
+          _scrollToWidget(_titleKey);
+        } else if (!(_authorKey.currentState?.isValid ?? true)) {
+          _scrollToWidget(_authorKey);
+        } else if (!(_isbnKey.currentState?.isValid ?? true)) {
+          _scrollToWidget(_isbnKey);
+        } else if (!(_yearKey.currentState?.isValid ?? true)) {
+          _scrollToWidget(_yearKey);
+        } else if (!(_publisherKey.currentState?.isValid ?? true)) {
+          _scrollToWidget(_publisherKey);
+        }
+      }
+      return;
+    }
 
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
@@ -56,16 +139,14 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
     setState(() => _isSubmitting = true);
 
     try {
-      final yearText = _yearController.text.trim();
       await FirebaseFirestore.instance.collection('book_requests').add({
         'userId': user.uid,
         'proposedTitle': _titleController.text.trim(),
         'proposedAuthor': _authorController.text.trim(),
-        'isbn': _cleanOptional(_isbnController.text),
-        'publicationYear':
-            yearText.isEmpty ? null : int.tryParse(yearText),
-        'publisher': _cleanOptional(_publisherController.text),
-        'imageUrl': _cleanOptional(_imageUrlController.text),
+        'isbn': _isbnController.text.trim(),
+        'publicationYear': int.parse(_yearController.text.trim()),
+        'publisher': _publisherController.text.trim(),
+        'imageUrl': _imageBase64,
         'status': 'pending',
         'createdAt': FieldValue.serverTimestamp(),
         'reviewedAt': null,
@@ -75,7 +156,11 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Request submitted for review.')),
+        const SnackBar(
+          content: Text(
+            'Request submitted! Once approved, it will be added to the shared library for everyone to discover.',
+          ),
+        ),
       );
       Navigator.of(context).pop();
     } catch (e) {
@@ -92,6 +177,7 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final verticalGap = MediaQuery.sizeOf(context).height * 0.02;
+    final screenWidth = MediaQuery.sizeOf(context).width;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -120,13 +206,70 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
               ),
               SizedBox(height: verticalGap),
               Text(
-                "Share the book's details. We'll review your request before it can join the catalogue.",
+                "Share the book's details. Once approved, it will be added to the shared library for everyone to discover.",
                 style: theme.textTheme.bodyMedium,
               ),
               SizedBox(height: verticalGap * 1.5),
 
+              // --- KÉPFELTÖLTÉS (Kötelező) ---
+              // A Key a Containerre kerül, hogy pontosan oda tudjunk gördíteni
+              Column(
+                key: _imageKey, 
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel(context, 'Cover image'),
+                  GestureDetector(
+                    onTap: _pickImage,
+                    child: Container(
+                      width: double.infinity,
+                      height: screenWidth * 0.6,
+                      decoration: BoxDecoration(
+                        color: AppColors.sage.withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          // Ha nincs kép, egy kicsit erősebb színt kap, de nem pirosat,
+                          // mert nem FormField, így nem tud alapból piros lenni.
+                          color: _imageBase64 == null 
+                              ? AppColors.forest.withValues(alpha: 0.6) 
+                              : AppColors.forest.withValues(alpha: 0.3),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: _imageBase64 != null
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: ImageUtils.imageOrFallback(
+                                base64: _imageBase64,
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                  size: screenWidth * 0.12,
+                                  color: AppColors.forest,
+                                ),
+                                SizedBox(height: verticalGap / 2),
+                                Text(
+                                  'Tap to upload cover image',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: AppColors.forest,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: verticalGap),
+
               _fieldLabel(context, 'Book title'),
               TextFormField(
+                key: _titleKey, // ÚJ KEY
                 controller: _titleController,
                 textInputAction: TextInputAction.next,
                 maxLength: 200,
@@ -145,6 +288,7 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
 
               _fieldLabel(context, 'Author'),
               TextFormField(
+                key: _authorKey, // ÚJ KEY
                 controller: _authorController,
                 textInputAction: TextInputAction.next,
                 maxLength: 200,
@@ -161,8 +305,9 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
               ),
               SizedBox(height: verticalGap),
 
-              _fieldLabel(context, 'ISBN (optional)'),
+              _fieldLabel(context, 'ISBN'),
               TextFormField(
+                key: _isbnKey, // ÚJ KEY
                 controller: _isbnController,
                 keyboardType: TextInputType.number,
                 textInputAction: TextInputAction.next,
@@ -175,7 +320,7 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
                 ),
                 validator: (value) {
                   final v = value?.trim() ?? '';
-                  if (v.isEmpty) return null;
+                  if (v.isEmpty) return 'ISBN is required.';
                   final digits = v.replaceAll(RegExp(r'[^0-9Xx]'), '');
                   if (digits.length != 10 && digits.length != 13) {
                     return 'ISBN must be 10 or 13 digits.';
@@ -185,8 +330,9 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
               ),
               SizedBox(height: verticalGap),
 
-              _fieldLabel(context, 'Publication year (optional)'),
+              _fieldLabel(context, 'Publication year'),
               TextFormField(
+                key: _yearKey, // ÚJ KEY
                 controller: _yearController,
                 keyboardType: TextInputType.number,
                 textInputAction: TextInputAction.next,
@@ -199,7 +345,7 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
                 ),
                 validator: (value) {
                   final v = value?.trim() ?? '';
-                  if (v.isEmpty) return null;
+                  if (v.isEmpty) return 'Publication year is required.';
                   final year = int.tryParse(v);
                   if (year == null || year < 1000 || year > 2100) {
                     return 'Enter a valid year (1000–2100).';
@@ -209,39 +355,26 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
               ),
               SizedBox(height: verticalGap),
 
-              _fieldLabel(context, 'Publisher (optional)'),
+              _fieldLabel(context, 'Publisher'),
               TextFormField(
+                key: _publisherKey, // ÚJ KEY
                 controller: _publisherController,
-                textInputAction: TextInputAction.next,
+                textInputAction: TextInputAction.done,
                 maxLength: 200,
                 decoration: const InputDecoration(
                   hintText: 'Enter publisher name',
                   counterText: '',
                 ),
-              ),
-              SizedBox(height: verticalGap),
-
-              _fieldLabel(context, 'Cover image URL (optional)'),
-              TextFormField(
-                controller: _imageUrlController,
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.done,
-                decoration: const InputDecoration(
-                  hintText: 'Paste a link to the cover image',
-                ),
                 validator: (value) {
                   final v = value?.trim() ?? '';
-                  if (v.isEmpty) return null;
-                  final uri = Uri.tryParse(v);
-                  if (uri == null ||
-                      !(uri.isScheme('http') || uri.isScheme('https'))) {
-                    return 'Enter a valid http(s) URL.';
-                  }
+                  if (v.isEmpty) return 'Publisher is required.';
+                  if (v.length > 200) return 'Publisher is too long (max 200).';
                   return null;
                 },
               ),
               SizedBox(height: verticalGap * 1.5),
 
+              // --- FIGYELMEZTETŐ SZÖVEG ---
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -271,7 +404,8 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
                           const SizedBox(height: 4),
                           Text(
                             "After submission, your request is pending approval. "
-                            "It won't add a book to your library automatically.",
+                            "Once approved, it will be added to the shared library "
+                            "so everyone can discover it.",
                             style: theme.textTheme.bodyMedium,
                           ),
                         ],
