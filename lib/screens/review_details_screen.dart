@@ -1,10 +1,10 @@
-// lib/screens/review_details_screen.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../theme/app_colors.dart';
-import '../widgets/comment_card.dart'; // ÚJ IMPORT
+import '../widgets/comment_card.dart';
+import '../widgets/user_avatar.dart';
 
 class ReviewDetailsScreen extends StatefulWidget {
   final String reviewId;
@@ -16,6 +16,96 @@ class ReviewDetailsScreen extends StatefulWidget {
 }
 
 class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
+  final GlobalKey _commentsSectionKey = GlobalKey();
+  bool _hasScrolled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // ÚJ: Amikor megnyitjuk a review-t, jelöljük "látottnak" a kommenteket
+    _markCommentsAsSeen();
+  }
+
+  Future<void> _markCommentsAsSeen() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      // 1. Lekérjük a review-t, hogy lássuk, ki a tulajdonos
+      final reviewDoc = await FirebaseFirestore.instance
+          .collection('reviews')
+          .doc(widget.reviewId)
+          .get();
+      
+      if (!reviewDoc.exists) return;
+      final reviewData = reviewDoc.data();
+      
+      // Csak akkor jelöljük látottnak, ha mi vagyunk a tulajdonosok
+      if (reviewData?['userId'] != user.uid) return;
+
+      // 2. Lekérjük az összes kommentet ehhez a review-hoz
+      final commentsSnapshot = await FirebaseFirestore.instance
+          .collection('review_comments')
+          .where('reviewId', isEqualTo: widget.reviewId)
+          .get();
+
+      final batch = FirebaseFirestore.instance.batch();
+      bool hasChanges = false;
+
+      for (final doc in commentsSnapshot.docs) {
+        final data = doc.data();
+        // Ha a komment nem a miénk, és még nem láttuk, frissítjük
+        if (data['userId'] != user.uid && data['seenByReviewOwnerAt'] == null) {
+          batch.update(doc.reference, {
+            'seenByReviewOwnerAt': FieldValue.serverTimestamp(),
+          });
+          hasChanges = true;
+        }
+      }
+
+      if (hasChanges) {
+        await batch.commit();
+      }
+    } catch (e) {
+      debugPrint('Error marking comments as seen: $e');
+    }
+  }
+
+  Future<void> _deleteReview() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Review'),
+        content: const Text('Are you sure you want to delete this review?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      try {
+        await FirebaseFirestore.instance.collection('reviews').doc(widget.reviewId).delete();
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error deleting review: $e')),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _toggleLikeReview(bool isCurrentlyLiked) async {
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) return;
@@ -52,9 +142,17 @@ class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
     }
   }
 
+  String _getInitials(String name) {
+    final parts = name.trim().split(RegExp(r'[\s._-]+')).where((part) => part.isNotEmpty).toList();
+    if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    if (parts.isNotEmpty && parts.first.length >= 2) return parts.first.substring(0, 2).toUpperCase();
+    return parts.isNotEmpty ? parts.first[0].toUpperCase() : 'AR';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final currentUserId = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -87,8 +185,33 @@ class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
           final body = review['reviewBody'] ?? review['text'] ?? 'No review text provided.';
           final List likedBy = review['likedBy'] ?? [];
           final likesCount = likedBy.length;
-          final currentUserId = FirebaseAuth.instance.currentUser?.uid;
           final isLiked = currentUserId != null && likedBy.contains(currentUserId);
+
+          // ÚJ: Ha a user kommentelt ehhez a review-hoz, gördüljünk a kommentekhez
+          if (!_hasScrolled && currentUserId != null) {
+            FirebaseFirestore.instance
+                .collection('review_comments')
+                .where('reviewId', isEqualTo: widget.reviewId)
+                .where('userId', isEqualTo: currentUserId)
+                .limit(1)
+                .get()
+                .then((snapshot) {
+              if (snapshot.docs.isNotEmpty && mounted) {
+                setState(() => _hasScrolled = true);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final context = _commentsSectionKey.currentContext;
+                  if (context != null) {
+                    Scrollable.ensureVisible(
+                      context,
+                      duration: const Duration(milliseconds: 300),
+                      alignment: 0.1,
+                      curve: Curves.easeInOut,
+                    );
+                  }
+                });
+              }
+            });
+          }
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(20.0),
@@ -100,30 +223,34 @@ class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
                   future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
                   builder: (context, userSnapshot) {
                     String userName = 'Anonymous Reader';
-                    String initials = 'AR';
+                    String? profileImageBase64;
 
                     if (userSnapshot.hasData && userSnapshot.data!.exists && !userSnapshot.hasError) {
                       final userData = userSnapshot.data!.data() as Map<String, dynamic>;
                       if (userData['accountVisibility'] == 'public' || userId == currentUserId) {
                         userName = userData['username'] ?? userData['email']?.split('@').first ?? 'Reader';
-                        final nameParts = userName.trim().split(' ');
-                        if (nameParts.isNotEmpty) {
-                          initials = nameParts.length > 1 ? '${nameParts[0][0]}${nameParts[1][0]}'.toUpperCase() : nameParts[0][0].toUpperCase();
-                        }
+                        profileImageBase64 = userData['profileImage'] as String?;
                       }
                     }
 
                     return Row(
                       children: [
-                        CircleAvatar(
+                        UserAvatar(
+                          initials: _getInitials(userName),
                           radius: 20,
-                          backgroundColor: AppColors.sage,
-                          child: Text(initials, style: const TextStyle(color: AppColors.forest, fontWeight: FontWeight.bold)),
+                          imageUrl: profileImageBase64,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(userName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                         ),
+                        // ÚJ: Törlés gomb, ha a user a tulajdonos
+                        if (currentUserId == userId)
+                          IconButton(
+                            onPressed: _deleteReview,
+                            icon: const Icon(Icons.delete_outline, color: Colors.red),
+                            tooltip: 'Delete review',
+                          ),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: List.generate(5, (index) {
@@ -141,7 +268,7 @@ class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
                 ],
                 Text(body, style: const TextStyle(fontSize: 16, height: 1.5, color: AppColors.charcoal)),
                 const SizedBox(height: 16),
-                
+
                 Row(
                   children: [
                     GestureDetector(
@@ -161,7 +288,7 @@ class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
                       stream: FirebaseFirestore.instance.collection('review_comments').where('reviewId', isEqualTo: widget.reviewId).snapshots(),
                       builder: (context, commentsSnapshot) {
                         if (commentsSnapshot.hasError) {
-                           return Text(' · Error loading comments', style: TextStyle(color: Colors.red[300]));
+                          return Text(' · Error loading comments', style: TextStyle(color: Colors.red[300]));
                         }
                         int commentsCount = 0;
                         if (commentsSnapshot.hasData) commentsCount = commentsSnapshot.data!.docs.length;
@@ -172,51 +299,57 @@ class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
                 ),
                 const Divider(height: 40),
 
-                const Text('Comments', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Serif', color: AppColors.charcoal)),
-                const SizedBox(height: 16),
+                // KOMMENTEK
+                Column(
+                  key: _commentsSectionKey,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Comments', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Serif', color: AppColors.charcoal)),
+                    const SizedBox(height: 16),
 
-                // HOZZÁSZÓLÁSOK AZ ÚJ WIDGETTEL
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('review_comments')
-                      .where('reviewId', isEqualTo: widget.reviewId)
-                      .orderBy('createdAt', descending: false)
-                      .snapshots(),
-                  builder: (context, commentsSnapshot) {
-                    if (commentsSnapshot.hasError) {
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        color: Colors.red.withValues(alpha: 0.1),
-                        child: Text(
-                          'Error loading comments: ${commentsSnapshot.error}',
-                          style: const TextStyle(color: Colors.red, fontSize: 12),
-                        ),
-                      );
-                    }
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('review_comments')
+                          .where('reviewId', isEqualTo: widget.reviewId)
+                          .orderBy('createdAt', descending: false)
+                          .snapshots(),
+                      builder: (context, commentsSnapshot) {
+                        if (commentsSnapshot.hasError) {
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            color: Colors.red.withValues(alpha: 0.1),
+                            child: Text(
+                              'Error loading comments: ${commentsSnapshot.error}',
+                              style: const TextStyle(color: Colors.red, fontSize: 12),
+                            ),
+                          );
+                        }
 
-                    if (commentsSnapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (!commentsSnapshot.hasData || commentsSnapshot.data!.docs.isEmpty) {
-                      return const Text('No comments yet.', style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic));
-                    }
+                        if (commentsSnapshot.connectionState == ConnectionState.waiting) {
+                          return const Center(child: CircularProgressIndicator());
+                        }
+                        if (!commentsSnapshot.hasData || commentsSnapshot.data!.docs.isEmpty) {
+                          return const Text('No comments yet.', style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic));
+                        }
 
-                    return ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: commentsSnapshot.data!.docs.length,
-                      itemBuilder: (context, index) {
-                        final doc = commentsSnapshot.data!.docs[index];
-                        final commentData = doc.data() as Map<String, dynamic>;
-                        
-                        // ÚJ: CommentCard használata
-                        return CommentCard(
-                          commentId: doc.id,
-                          comment: commentData,
+                        return ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: commentsSnapshot.data!.docs.length,
+                          itemBuilder: (context, index) {
+                            final doc = commentsSnapshot.data!.docs[index];
+                            final commentData = doc.data() as Map<String, dynamic>;
+
+                            return CommentCard(
+                              commentId: doc.id,
+                              comment: commentData,
+                              showActions: true,
+                            );
+                          },
                         );
                       },
-                    );
-                  },
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 40),
               ],

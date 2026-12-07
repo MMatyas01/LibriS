@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../theme/app_colors.dart';
+import '../widgets/user_avatar.dart';
 
 class ReviewCard extends StatefulWidget {
   final String reviewId;
@@ -10,7 +11,8 @@ class ReviewCard extends StatefulWidget {
   final VoidCallback onTap;
   final bool showBookTitle;
   final String? bookTitle;
-  final bool showActions; // ÚJ: Ha igaz, megjelenik a kebab menü (ha a user a tulajdonos)
+  final bool showActions;
+  final bool hasNewComment; // ÚJ: jelzi, hogy van-e új hozzászólás
 
   const ReviewCard({
     super.key,
@@ -20,6 +22,7 @@ class ReviewCard extends StatefulWidget {
     this.showBookTitle = false,
     this.bookTitle,
     this.showActions = false,
+    this.hasNewComment = false, // Alapértelmezett: nincs új hozzászólás
   });
 
   @override
@@ -183,130 +186,158 @@ class _ReviewCardState extends State<ReviewCard> {
     final currentUserId = FirebaseAuth.instance.currentUser?.uid;
     final isLiked = currentUserId != null && likedBy.contains(currentUserId);
 
+    String _getInitials(String name) {
+      final parts = name.trim().split(RegExp(r'[\s._-]+')).where((part) => part.isNotEmpty).toList();
+      if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+      if (parts.isNotEmpty && parts.first.length >= 2) return parts.first.substring(0, 2).toUpperCase();
+      return parts.isNotEmpty ? parts.first[0].toUpperCase() : 'AR';
+    }
+
     return GestureDetector(
       onTap: widget.onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.shade300),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (widget.showBookTitle && widget.bookTitle != null) ...[
-              Text(
-                widget.bookTitle!,
-                style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-            ],
-            
-            FutureBuilder<DocumentSnapshot>(
-              future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
-              builder: (context, userSnapshot) {
-                String userName = 'Anonymous Reader';
-                String initials = 'AR';
-
-                if (userSnapshot.hasData && userSnapshot.data!.exists && !userSnapshot.hasError) {
-                  final userData = userSnapshot.data!.data() as Map<String, dynamic>;
-                  if (userData['accountVisibility'] == 'public' || userId == currentUserId) {
-                    userName = userData['username'] ?? userData['email']?.split('@').first ?? 'Reader';
-                    final nameParts = userName.trim().split(' ');
-                    if (nameParts.isNotEmpty) {
-                      initials = nameParts.length > 1 
-                          ? '${nameParts[0][0]}${nameParts[1][0]}'.toUpperCase() 
-                          : nameParts[0][0].toUpperCase();
-                    }
-                  }
-                }
-
-                return Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 16,
-                      backgroundColor: AppColors.sage,
-                      child: Text(initials, style: const TextStyle(color: AppColors.forest, fontSize: 12, fontWeight: FontWeight.bold)),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(userName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), overflow: TextOverflow.ellipsis),
-                    ),
-                    // ÚJ: Kebab menü, ha a showActions igaz és a user a tulajdonos
-                    if (widget.showActions && currentUserId == userId)
-                      PopupMenuButton<String>(
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
-                        onSelected: (value) async {
-                          if (value == 'edit') {
-                            await _editReview(rating, body);
-                          } else if (value == 'delete') {
-                            await _deleteReview();
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                          const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.red))),
-                        ],
-                      ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: List.generate(5, (index) {
-                        return Icon(index < rating ? Icons.star : Icons.star_border, color: Colors.orange, size: 14);
-                      }),
-                    ),
-                  ],
-                );
-              },
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade300),
             ),
-            const SizedBox(height: 12),
-            if (title.isNotEmpty) ...[
-              Text(title, style: const TextStyle(fontFamily: 'Serif', fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(height: 4),
-            ],
-            Text(body, style: const TextStyle(color: Colors.grey, fontSize: 14)),
-            const SizedBox(height: 12),
-            
-            Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GestureDetector(
-                  onTap: _toggleLike,
-                  child: Row(
-                    children: [
-                      Icon(isLiked ? Icons.favorite : Icons.favorite_border, color: isLiked ? Colors.red : Colors.grey[600], size: 16),
-                      const SizedBox(width: 4),
-                      Text(
-                        '$likesCount likes',
-                        style: TextStyle(
-                          color: isLiked ? Colors.red : Colors.grey[600], 
-                          fontSize: 12, 
-                          fontWeight: isLiked ? FontWeight.bold : FontWeight.normal,
-                        ),
-                      ),
-                    ],
+                if (widget.showBookTitle && widget.bookTitle != null) ...[
+                  Text(
+                    widget.bookTitle!,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600),
                   ),
-                ),
+                  const SizedBox(height: 8),
+                ],
                 
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance.collection('review_comments').where('reviewId', isEqualTo: widget.reviewId).snapshots(),
-                  builder: (context, commentsSnapshot) {
-                    if (commentsSnapshot.hasError) {
-                      return Text(' · Error loading comments', style: TextStyle(color: Colors.red[300], fontSize: 12));
+                FutureBuilder<DocumentSnapshot>(
+                  future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
+                  builder: (context, userSnapshot) {
+                    String userName = 'Anonymous Reader';
+                    String? profileImageBase64;
+
+                    if (userSnapshot.hasData && userSnapshot.data!.exists && !userSnapshot.hasError) {
+                      final userData = userSnapshot.data!.data() as Map<String, dynamic>;
+                      if (userData['accountVisibility'] == 'public' || userId == currentUserId) {
+                        userName = userData['username'] ?? userData['email']?.split('@').first ?? 'Reader';
+                        profileImageBase64 = userData['profileImage'] as String?;
+                      }
                     }
-                    int commentsCount = 0;
-                    if (commentsSnapshot.hasData) commentsCount = commentsSnapshot.data!.docs.length;
-                    return Text(' · $commentsCount comments · ', style: TextStyle(color: Colors.grey[600], fontSize: 12));
+
+                    return Row(
+                      children: [
+                        UserAvatar(
+                          initials: _getInitials(userName),
+                          radius: 16,
+                          imageUrl: profileImageBase64,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(userName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), overflow: TextOverflow.ellipsis),
+                        ),
+                        if (widget.showActions && currentUserId == userId)
+                          PopupMenuButton<String>(
+                            padding: EdgeInsets.zero,
+                            icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
+                            onSelected: (value) async {
+                              if (value == 'edit') {
+                                await _editReview(rating, body);
+                              } else if (value == 'delete') {
+                                await _deleteReview();
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                              const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.red))),
+                            ],
+                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(5, (index) {
+                            return Icon(index < rating ? Icons.star : Icons.star_border, color: Colors.orange, size: 14);
+                          }),
+                        ),
+                      ],
+                    );
                   },
                 ),
+                const SizedBox(height: 12),
+                if (title.isNotEmpty) ...[
+                  Text(title, style: const TextStyle(fontFamily: 'Serif', fontWeight: FontWeight.bold, fontSize: 16)),
+                  const SizedBox(height: 4),
+                ],
+                Text(body, style: const TextStyle(color: Colors.grey, fontSize: 14)),
+                const SizedBox(height: 12),
                 
-                const Text('Read review ', style: TextStyle(color: AppColors.forest, fontSize: 12, fontWeight: FontWeight.bold)),
-                const Icon(Icons.arrow_forward, color: AppColors.forest, size: 14),
+                Row(
+                  children: [
+                    GestureDetector(
+                      onTap: _toggleLike,
+                      child: Row(
+                        children: [
+                          Icon(isLiked ? Icons.favorite : Icons.favorite_border, color: isLiked ? Colors.red : Colors.grey[600], size: 16),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$likesCount likes',
+                            style: TextStyle(
+                              color: isLiked ? Colors.red : Colors.grey[600], 
+                              fontSize: 12, 
+                              fontWeight: isLiked ? FontWeight.bold : FontWeight.normal,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance.collection('review_comments').where('reviewId', isEqualTo: widget.reviewId).snapshots(),
+                      builder: (context, commentsSnapshot) {
+                        if (commentsSnapshot.hasError) {
+                          return Text(' · Error loading comments', style: TextStyle(color: Colors.red[300], fontSize: 12));
+                        }
+                        int commentsCount = 0;
+                        if (commentsSnapshot.hasData) commentsCount = commentsSnapshot.data!.docs.length;
+                        return Text(' · $commentsCount comments · ', style: TextStyle(color: Colors.grey[600], fontSize: 12));
+                      },
+                    ),
+                    
+                    const Text('Read review ', style: TextStyle(color: AppColors.forest, fontSize: 12, fontWeight: FontWeight.bold)),
+                    const Icon(Icons.arrow_forward, color: AppColors.forest, size: 14),
+                  ],
+                ),
               ],
             ),
-          ],
-        ),
+          ),
+          
+          // ÚJ: "New comment" címke, ha van új hozzászólás
+          if (widget.hasNewComment)
+            Positioned(
+              top: 8,
+              right: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.error,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Text(
+                  'New comment',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
