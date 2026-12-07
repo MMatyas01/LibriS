@@ -11,7 +11,7 @@ A képernyő négy fő szekcióra tagolódik:
 1. **Header (Fejléc):**
    - **Köszönés:** A napszak alapján dinamikusan változik (Good morning, Good afternoon, Good evening).
    - **Név:** A felhasználó által megadott `username` a Firestore `users` kollekciójából (valós idejű streamben figyelve).
-   - **UserAvatar:** A felhasználó profilképe, ami **base64 kódolású** stringként érkezik a Firestore-ból, és az `ImageUtils.providerFromBase64` segítségével dekódolódik. Ha nincs kép, a felhasználó nevének kezdőbetűjét jeleníti meg egy körben.
+   - **UserAvatar:** A felhasználó profilképe, ami **base64 kódolású** stringként érkezik a Firestore-ból, és az `ImageUtils.providerFromBase64` segítségével dekódolódik. Ha nincs kép, a felhasználó nevének kezdőbetűjét jeleníti meg egy körben. **Kattintható:** a `EditProfileScreen`-re navigál.
 2. **Continue reading (Olvasás folytatása):**
    - `SectionHeader` widget: Cím ("Continue reading").
    - `BookCardHorizontal` widget: A legutóbb olvasott könyv adatai (borító, cím, szerző, oldalszám, százalék, progress bar). A borító **base64 kódolású**.
@@ -28,7 +28,7 @@ A képernyő négy fő szekcióra tagolódik:
 
 - **Köszönés és Név:** A `_getGreeting()` függvény a `DateTime.now().hour` alapján dönti el a köszönést. A név és a profilkép egy `StreamBuilder`-en keresztül folyamatosan figyeli a `users/{uid}` dokumentumot.
 - **Valós idejű adatok (Real-time Streams):**
-  - A "Continue reading" (`_continueReadingStream`) és a "Your library" (`_libraryStream`) `StreamBuilder`-t használ. 
+  - A "Continue reading" (`_continueReadingStream`) és a "Your library" (`_libraryStream`) `StreamBuilder`-t használ.
   - A "Continue reading" a `status == 'reading'` bejegyzéseket rendezi `lastReadAt` alapján.
 - **Popular this week (Dinamikus algoritmus):**
   - A kód figyeli az összes `reviews` és `review_comments` bejegyzést.

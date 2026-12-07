@@ -183,13 +183,6 @@ class _BookRequestScreenState extends State<BookRequestScreen> {
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text('Request a book', style: theme.textTheme.titleLarge),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Close',
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-        ],
       ),
       body: SafeArea(
         child: Form(

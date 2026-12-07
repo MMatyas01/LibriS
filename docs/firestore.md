@@ -35,6 +35,7 @@ A könyvekhez írt értékelések.
 - `text` (String): A vélemény szövege.
 - `createdAt` (Timestamp), `updatedAt` (Timestamp).
 - `likedBy` (Array<String>): Azon felhasználók UID-jai, akik lájkolták. A lájkok számát a tömb hossza adja.
+- `seenByReviewOwnerAt` (Timestamp | null): A review tulajdonosa látta-e már a legutóbbi kommentet (badge-hez). *(Megjegyzés: ez a mező a review_comments-ben van, de itt is szerepel a teljesség kedvéért.)*
 
 ### `review_comments`
 
@@ -44,21 +45,18 @@ A véleményekhez írt hozzászólások.
 - `userId` (String): Író UID-ja.
 - `text` (String): A hozzászólás szövege.
 - `createdAt` (Timestamp), `updatedAt` (Timestamp).
+- `seenByReviewOwnerAt` (Timestamp | null): A review tulajdonosa látta-e már ezt a kommentet (badge-hez).
 
 ### `messages`
 
-A felhasználók közötti üzenetváltás.
+A felhasználók közötti üzenetváltás (szöveges és könyv megosztás).
 
 - `senderId` (String): Küldő UID-ja.
 - `receiverId` (String): Címzett UID-ja.
-- `content` (String): Az üzenet szövege (max. 2000 karakter).
+- `content` (String): Az üzenet szövege (max. 2000 karakter). Könyv megosztás esetén üres string.
 - `sentAt` (Timestamp): Küldés időpontja.
 - `isRead` (Boolean): Olvasott-e az üzenet.
-- `type` (String): Az üzenet típusa: 'text' vagy 'book'.
-- `bookId` (String | null): Megosztott könyv ID-ja (csak 'book' típus esetén).
-- `bookTitle` (String | null): Megosztott könyv címe (csak 'book' típus esetén).
-- `bookAuthor` (String | null): Megosztott könyv szerzője (csak 'book' típus esetén).
-- `bookCoverUrl` (String | null): Megosztott könyv borítóképe (csak 'book' típus esetén).
+- `bookId` (String | null): Megosztott könyv ID-ja (csak könyv megosztás esetén).
 
 ### `book_requests`
 
@@ -136,7 +134,6 @@ service cloud.firestore {
       );
     }
 
-    // ÚJ: Review tulajdonos ellenőrzése
     function isReviewOwner(reviewId) {
       return reviewExists(reviewId)
           && get(
@@ -330,8 +327,6 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
               && (
-                // A review szerzője módosíthatja
-                // az értékelést és a szöveget.
                 (
                   request.auth.uid
                       == resource.data.userId
@@ -355,8 +350,6 @@ service cloud.firestore {
 
                 ||
 
-                // Egy publikus, bejelentkezett user
-                // kizárólag a likedBy listát módosíthatja.
                 (
                   isPublicUser(request.auth.uid)
                   && request.resource.data.diff(
@@ -403,10 +396,8 @@ service cloud.firestore {
                         > 0
                     && request.resource.data.text.size()
                         <= 1000
-                    // Alapértelmezetten null-nak kell lennie
                     && request.resource.data.seenByReviewOwnerAt == null;
 
-      // 1. A komment írója szerkesztheti a szöveget
       allow update: if isSignedIn()
                     && request.auth.uid
                         == resource.data.userId
@@ -423,8 +414,6 @@ service cloud.firestore {
                     && request.resource.data.text.size()
                         <= 1000;
 
-      // 2. A review tulajdonosa beállíthatja a "seenByReviewOwnerAt" mezőt
-      // (Az időbélyeg értékét nem ellenőrizzük, mert a kliens FieldValue.serverTimestamp()-et küld)
       allow update: if isSignedIn()
                     && isReviewOwner(resource.data.reviewId)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenByReviewOwnerAt']);
@@ -454,19 +443,14 @@ service cloud.firestore {
                       'content',
                       'sentAt',
                       'isRead',
-                      'type',
-                      'bookId',
-                      'bookTitle',
-                      'bookAuthor',
-                      'bookCoverUrl'
+                      'bookId'
                     ])
                     && request.resource.data.keys().hasAll([
                       'senderId',
                       'receiverId',
                       'content',
                       'sentAt',
-                      'isRead',
-                      'type'
+                      'isRead'
                     ])
                     && request.resource.data.senderId
                         == request.auth.uid
@@ -486,71 +470,14 @@ service cloud.firestore {
                     && request.resource.data.isRead
                         == false
                     && (
-                      request.resource.data.type
-                          == 'text'
-                      || request.resource.data.type
-                          == 'book'
-                    )
-                    && (
-                      request.resource.data.type
-                          != 'text'
+                      !('bookId' in request.resource.data)
                       || (
-                        request.resource.data.content.size()
-                            > 0
-                        && !(
-                          'bookId'
-                          in request.resource.data
-                        )
-                        && !(
-                          'bookTitle'
-                          in request.resource.data
-                        )
-                        && !(
-                          'bookAuthor'
-                          in request.resource.data
-                        )
-                        && !(
-                          'bookCoverUrl'
-                          in request.resource.data
-                        )
-                      )
-                    )
-                    && (
-                      request.resource.data.type
-                          != 'book'
-                      || (
-                        request.resource.data.keys().hasAll([
-                          'bookId',
-                          'bookTitle',
-                          'bookAuthor',
-                          'bookCoverUrl'
-                        ])
-                        && request.resource.data.bookId
+                        request.resource.data.bookId
                             is string
                         && request.resource.data.bookId.size()
                             > 0
                         && bookExists(
                           request.resource.data.bookId
-                        )
-                        && request.resource.data.bookTitle
-                            is string
-                        && request.resource.data.bookTitle.size()
-                            > 0
-                        && request.resource.data.bookTitle.size()
-                            <= 300
-                        && request.resource.data.bookAuthor
-                            is string
-                        && request.resource.data.bookAuthor.size()
-                            <= 300
-                        && (
-                          request.resource.data.bookCoverUrl
-                              == null
-                          || (
-                            request.resource.data.bookCoverUrl
-                                is string
-                            && request.resource.data.bookCoverUrl
-                                .size() <= 1300000
-                          )
                         )
                       )
                     );

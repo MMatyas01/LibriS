@@ -1,6 +1,8 @@
+// lib/screens/share_book_screen.dart
+import 'dart:async'; // ÚJ: Timer használatához
+
 import 'package:flutter/material.dart';
 
-import '../models/user_search_result.dart';
 import '../services/message_service.dart';
 import '../services/user_search_service.dart';
 import '../theme/app_colors.dart';
@@ -22,52 +24,59 @@ class ShareBookScreen extends StatefulWidget {
   final String? bookCoverUrl;
 
   @override
-  State<ShareBookScreen> createState() =>
-      _ShareBookScreenState();
+  State<ShareBookScreen> createState() => _ShareBookScreenState();
 }
 
-class _ShareBookScreenState
-    extends State<ShareBookScreen> {
-  final TextEditingController _searchController =
-      TextEditingController();
+class _ShareBookScreenState extends State<ShareBookScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  final UserSearchService _userSearchService = UserSearchService();
+  final MessageService _messageService = MessageService();
 
-  final UserSearchService _userSearchService =
-      UserSearchService();
-
-  final MessageService _messageService =
-      MessageService();
+  Timer? _debounce; // ÚJ: Debounce timer
 
   bool _isSearching = false;
   bool _hasSearched = false;
   String? _sendingToUserId;
   String? _errorMessage;
 
-  List<UserSearchResult> _results =
-      <UserSearchResult>[];
+  List<Map<String, dynamic>> _results = <Map<String, dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    // Figyeljük a szövegváltozást a keresőmezőben
+    _searchController.addListener(_onSearchChanged);
+  }
 
   @override
   void dispose() {
+    _debounce?.cancel(); // Timer leállítása
+    _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _searchUsers() async {
-    final String username =
-        _searchController.text.trim();
+  void _onSearchChanged() {
+    final String query = _searchController.text.trim();
 
-    if (username.length < 3) {
+    if (_debounce?.isActive ?? false) _debounce!.cancel();
+
+    if (query.length < 3) {
       setState(() {
-        _errorMessage =
-            'Enter at least 3 characters.';
-        _results = <UserSearchResult>[];
+        _results = <Map<String, dynamic>>[];
         _hasSearched = false;
+        _errorMessage = null;
       });
-
       return;
     }
 
-    FocusScope.of(context).unfocus();
+    // 300 ms késleltetés, hogy ne indítsunk minden leütésnél lekérdezést
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      _searchUsers(query);
+    });
+  }
 
+  Future<void> _searchUsers(String query) async {
     setState(() {
       _isSearching = true;
       _hasSearched = true;
@@ -75,26 +84,20 @@ class _ShareBookScreenState
     });
 
     try {
-      final List<UserSearchResult> results =
-          await _userSearchService
-              .searchByUsername(username);
+      final List<Map<String, dynamic>> results =
+          await _userSearchService.searchByUsername(query);
 
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
         _results = results;
       });
     } catch (_) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       setState(() {
-        _results = <UserSearchResult>[];
-        _errorMessage =
-            'Unable to search for readers.';
+        _results = <Map<String, dynamic>>[];
+        _errorMessage = 'Unable to search for readers.';
       });
     } finally {
       if (mounted) {
@@ -105,53 +108,41 @@ class _ShareBookScreenState
     }
   }
 
-  Future<void> _shareWithUser(
-    UserSearchResult user,
-  ) async {
-    if (_sendingToUserId != null) {
-      return;
-    }
+  Future<void> _shareWithUser(Map<String, dynamic> user) async {
+    if (_sendingToUserId != null) return;
+
+    final String userId = user['id'] as String;
+    final String username = user['username'] as String? ?? '';
 
     setState(() {
-      _sendingToUserId = user.id;
+      _sendingToUserId = userId;
     });
 
     try {
       await _messageService.sendBookMessage(
-        receiverId: user.id,
+        receiverId: userId,
         bookId: widget.bookId,
-        bookTitle: widget.bookTitle,
-        bookAuthor: widget.bookAuthor,
-        bookCoverUrl: widget.bookCoverUrl,
       );
 
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(
-              'Book shared with ${user.username}.',
-            ),
+            content: Text('Book shared with $username.'),
           ),
         );
 
       Navigator.of(context).pop(true);
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
 
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(
-              _readableError(error),
-            ),
+            content: Text(_readableError(error)),
           ),
         );
     } finally {
@@ -171,19 +162,11 @@ class _ShareBookScreenState
     }
 
     if (message.startsWith('Bad state: ')) {
-      return message.replaceFirst(
-        'Bad state: ',
-        '',
-      );
+      return message.replaceFirst('Bad state: ', '');
     }
 
-    if (message.startsWith(
-      'Invalid argument(s): ',
-    )) {
-      return message.replaceFirst(
-        'Invalid argument(s): ',
-        '',
-      );
+    if (message.startsWith('Invalid argument(s): ')) {
+      return message.replaceFirst('Invalid argument(s): ', '');
     }
 
     return 'Unable to share the book.';
@@ -193,21 +176,15 @@ class _ShareBookScreenState
     final List<String> parts = username
         .trim()
         .split(RegExp(r'[\s._-]+'))
-        .where(
-          (String part) => part.isNotEmpty,
-        )
+        .where((part) => part.isNotEmpty)
         .toList();
 
     if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'
-          .toUpperCase();
+      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
     }
 
-    if (parts.isNotEmpty &&
-        parts.first.length >= 2) {
-      return parts.first
-          .substring(0, 2)
-          .toUpperCase();
+    if (parts.isNotEmpty && parts.first.length >= 2) {
+      return parts.first.substring(0, 2).toUpperCase();
     }
 
     if (parts.isNotEmpty) {
@@ -227,9 +204,7 @@ class _ShareBookScreenState
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: 620,
-            ),
+            constraints: const BoxConstraints(maxWidth: 620),
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
@@ -238,135 +213,98 @@ class _ShareBookScreenState
                   author: widget.bookAuthor,
                   coverUrl: widget.bookCoverUrl,
                 ),
-
                 const SizedBox(height: 28),
-
                 Text(
                   'Send to a reader',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         color: AppColors.charcoal,
                         fontWeight: FontWeight.bold,
                       ),
                 ),
-
                 const SizedBox(height: 12),
-
                 TextField(
                   controller: _searchController,
                   autofocus: true,
                   autocorrect: false,
-                  textInputAction:
-                      TextInputAction.search,
+                  textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     labelText: 'Username',
-                    hintText: 'reader_name',
-                    prefixIcon: const Icon(
-                      Icons.person_search_outlined,
-                    ),
+                    hintText: 'Search by username...',
+                    prefixIcon: const Icon(Icons.person_search_outlined),
                     errorText: _errorMessage,
-                    suffixIcon: IconButton(
-                      onPressed: _isSearching
-                          ? null
-                          : _searchUsers,
-                      tooltip: 'Search',
-                      icon: const Icon(Icons.search),
-                    ),
+                    suffixIcon: _isSearching
+                        ? const Padding(
+                            padding: EdgeInsets.all(12.0),
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : const Icon(Icons.search),
                   ),
                   onSubmitted: (_) {
                     if (!_isSearching) {
-                      _searchUsers();
+                      _searchUsers(_searchController.text.trim());
                     }
                   },
                 ),
-
                 const SizedBox(height: 18),
+                if (_results.isNotEmpty)
+                  ..._results.map((user) {
+                    final String userId = user['id'] as String;
+                    final String username = user['username'] as String? ?? '';
+                    final String profileImage =
+                        user['profileImage'] as String? ?? '';
 
-                if (_isSearching)
-                  const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child:
-                          CircularProgressIndicator(),
-                    ),
-                  )
-                else if (_results.isNotEmpty)
-                  ..._results.map(
-                    (UserSearchResult user) {
-                      final bool isSending =
-                          _sendingToUserId == user.id;
+                    final bool isSending = _sendingToUserId == userId;
 
-                      return Card(
-                        margin:
-                            const EdgeInsets.only(
-                          bottom: 10,
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: ListTile(
+                        leading: UserAvatar(
+                          initials: _initials(username),
+                          radius: 22,
+                          imageUrl: profileImage.isEmpty ? null : profileImage,
                         ),
-                        child: ListTile(
-                          leading: UserAvatar(
-                            initials: _initials(
-                              user.username,
-                            ),
-                            radius: 22,
-                            imageUrl:
-                                user.profileImage.isEmpty
-                                    ? null
-                                    : user.profileImage,
-                          ),
-                          title: Text(
-                            user.username,
-                            maxLines: 1,
-                            overflow:
-                                TextOverflow.ellipsis,
-                          ),
-                          subtitle: const Text(
-                            'Public account',
-                          ),
-                          trailing: isSending
-                              ? const SizedBox.square(
-                                  dimension: 22,
-                                  child:
-                                      CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.send_outlined,
+                        title: Text(
+                          username,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: const Text('Public account'),
+                        trailing: isSending
+                            ? const SizedBox.square(
+                                dimension: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                          onTap: _sendingToUserId != null
-                              ? null
-                              : () {
-                                  _shareWithUser(user);
-                                },
-                        ),
-                      );
-                    },
-                  )
-                else if (_hasSearched)
+                              )
+                            : const Icon(Icons.send_outlined),
+                        onTap: _sendingToUserId != null
+                            ? null
+                            : () {
+                                _shareWithUser(user);
+                              },
+                      ),
+                    );
+                  })
+                else if (_hasSearched && !_isSearching)
                   const Padding(
-                    padding: EdgeInsets.symmetric(
-                      vertical: 28,
-                    ),
+                    padding: EdgeInsets.symmetric(vertical: 28),
                     child: Text(
                       'No public reader found with this username.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.secondary,
-                      ),
+                      style: TextStyle(color: AppColors.secondary),
                     ),
                   )
-                else
+                else if (!_hasSearched)
                   const Padding(
-                    padding: EdgeInsets.symmetric(
-                      vertical: 20,
-                    ),
+                    padding: EdgeInsets.symmetric(vertical: 20),
                     child: Text(
-                      'Search for a public reader by their exact username.',
+                      'Search by username to find a reader.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.secondary,
-                      ),
+                      style: TextStyle(color: AppColors.secondary),
                     ),
                   ),
               ],
@@ -396,26 +334,20 @@ class _BookPreview extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppColors.inputBorder,
-        ),
+        border: Border.all(color: AppColors.inputBorder),
       ),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           BookCover(
             imageUrl: coverUrl,
             width: 76,
             borderRadius: 8,
           ),
-
           const SizedBox(width: 16),
-
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
                   'SHARING',
@@ -426,33 +358,22 @@ class _BookPreview extends StatelessWidget {
                     letterSpacing: 1,
                   ),
                 ),
-
                 const SizedBox(height: 7),
-
                 Text(
                   title,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         color: AppColors.charcoal,
                         fontWeight: FontWeight.bold,
                       ),
                 ),
-
                 const SizedBox(height: 5),
-
                 Text(
-                  author.isEmpty
-                      ? 'Unknown author'
-                      : author,
+                  author.isEmpty ? 'Unknown author' : author,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.secondary,
-                  ),
+                  style: const TextStyle(color: AppColors.secondary),
                 ),
               ],
             ),
