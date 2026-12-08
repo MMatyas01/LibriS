@@ -1,8 +1,8 @@
+// lib/screens/messages_screen.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../models/message.dart';
 import '../services/message_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/user_avatar.dart';
@@ -44,28 +44,38 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
 
     try {
-      final List<Message> messages =
+      final List<Map<String, dynamic>> messages =
           await _messageService.getCurrentUserMessages();
-      final Map<String, List<Message>> messagesByUser =
-          <String, List<Message>>{};
+      final Map<String, List<Map<String, dynamic>>> messagesByUser =
+          <String, List<Map<String, dynamic>>>{};
 
-      for (final Message message in messages) {
-        final String otherUserId = message.otherUserId(currentUserId);
+      for (final Map<String, dynamic> message in messages) {
+        final String senderId = message['senderId'] as String? ?? '';
+        final String receiverId = message['receiverId'] as String? ?? '';
+        final String otherUserId =
+            senderId == currentUserId ? receiverId : senderId;
+
         messagesByUser
-            .putIfAbsent(otherUserId, () => <Message>[])
+            .putIfAbsent(otherUserId, () => <Map<String, dynamic>>[])
             .add(message);
       }
 
-      final List<_ConversationPreview> conversations =
-          <_ConversationPreview>[];
+      final List<_ConversationPreview> conversations = <_ConversationPreview>[];
 
-      for (final MapEntry<String, List<Message>> entry
+      for (final MapEntry<String, List<Map<String, dynamic>>> entry
           in messagesByUser.entries) {
-        final List<Message> conversationMessages = entry.value
-          ..sort(_compareNewestFirst);
-        final Message lastMessage = conversationMessages.first;
+        final List<Map<String, dynamic>> conversationMessages = entry.value
+          ..sort((a, b) {
+            final aTime = (a['sentAt'] as Timestamp?)?.toDate() ??
+                DateTime.fromMillisecondsSinceEpoch(0);
+            final bTime = (b['sentAt'] as Timestamp?)?.toDate() ??
+                DateTime.fromMillisecondsSinceEpoch(0);
+            return bTime.compareTo(aTime);
+          });
+        final Map<String, dynamic> lastMessage = conversationMessages.first;
         final int unreadCount = conversationMessages.where((message) {
-          return message.receiverId == currentUserId && !message.isRead;
+          return message['receiverId'] == currentUserId &&
+              message['isRead'] == false;
         }).length;
         final _UserPreview user = await _loadUserPreview(entry.key);
 
@@ -81,7 +91,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
       }
 
       conversations.sort((first, second) {
-        return _compareNewestFirst(first.lastMessage, second.lastMessage);
+        final firstTime = (first.lastMessage['sentAt'] as Timestamp?)?.toDate() ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final secondTime = (second.lastMessage['sentAt'] as Timestamp?)?.toDate() ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return secondTime.compareTo(firstTime);
       });
 
       if (!mounted) {
@@ -107,8 +121,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       final DocumentSnapshot<Map<String, dynamic>> snapshot =
           await _firestore.collection('users').doc(userId).get();
       final Map<String, dynamic>? data = snapshot.data();
-      final String username =
-          (data?['username'] as String? ?? '').trim();
+      final String username = (data?['username'] as String? ?? '').trim();
       final String profileImage =
           (data?['profileImage'] as String? ?? '').trim();
 
@@ -122,14 +135,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
         profileImage: '',
       );
     }
-  }
-
-  int _compareNewestFirst(Message first, Message second) {
-    final DateTime firstDate =
-        first.sentAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-    final DateTime secondDate =
-        second.sentAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-    return secondDate.compareTo(firstDate);
   }
 
   Future<void> _openConversation({
@@ -220,14 +225,17 @@ class _MessagesScreenState extends State<MessagesScreen> {
     return '${localDate.year}-$month-$day';
   }
 
-  String _lastMessagePreview(Message message) {
-    if (message.isBookMessage) {
-      final String title = message.bookTitle?.trim() ?? '';
-      return title.isEmpty ? 'Shared a book' : 'Shared a book: $title';
-    }
-
-    return message.content;
+  Future<String> _lastMessagePreview(Map<String, dynamic> message) async {
+  if (message['bookId'] != null && (message['bookId'] as String).isNotEmpty) {
+    final bookDoc = await _firestore
+        .collection('books')
+        .doc(message['bookId'] as String)
+        .get();
+    final title = bookDoc.data()?['title'] ?? 'Shared a book';
+    return 'Shared a book: $title';
   }
+  return message['content'] as String? ?? '';
+}
 
   @override
   Widget build(BuildContext context) {
@@ -260,22 +268,33 @@ class _MessagesScreenState extends State<MessagesScreen> {
                           final _ConversationPreview conversation =
                               _conversations[index];
 
-                          return _ConversationCard(
-                            username: conversation.username,
-                            initials: _initials(conversation.username),
-                            profileImage: conversation.profileImage,
-                            lastMessage:
-                                _lastMessagePreview(conversation.lastMessage),
-                            time: _formatTime(conversation.lastMessage.sentAt),
-                            unreadCount: conversation.unreadCount,
-                            isOwnLastMessage:
-                                conversation.lastMessage.senderId ==
-                                    _firebaseAuth.currentUser?.uid,
-                            onTap: () {
-                              _openConversation(
-                                userId: conversation.otherUserId,
+                          return FutureBuilder<String>(
+                            future: _lastMessagePreview(conversation.lastMessage),
+                            builder: (context, snapshot) {
+                              final preview =
+                                  snapshot.data ?? 'Loading...';
+
+                              return _ConversationCard(
                                 username: conversation.username,
+                                initials: _initials(conversation.username),
                                 profileImage: conversation.profileImage,
+                                lastMessage: preview,
+                                time: _formatTime(
+                                  (conversation.lastMessage['sentAt']
+                                          as Timestamp?)
+                                      ?.toDate(),
+                                ),
+                                unreadCount: conversation.unreadCount,
+                                isOwnLastMessage:
+                                    conversation.lastMessage['senderId'] ==
+                                        _firebaseAuth.currentUser?.uid,
+                                onTap: () {
+                                  _openConversation(
+                                    userId: conversation.otherUserId,
+                                    username: conversation.username,
+                                    profileImage: conversation.profileImage,
+                                  );
+                                },
                               );
                             },
                           );
@@ -309,7 +328,7 @@ class _ConversationPreview {
   final String otherUserId;
   final String username;
   final String profileImage;
-  final Message lastMessage;
+  final Map<String, dynamic> lastMessage;
   final int unreadCount;
 }
 

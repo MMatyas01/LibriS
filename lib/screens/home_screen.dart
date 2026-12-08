@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../services/auth_service.dart';
 import '../services/preferences_service.dart';
 import 'login_screen.dart';
+import 'edit_profile_screen.dart'; // ÚJ IMPORT
 import '../widgets/user_avatar.dart';
 import '../widgets/section_header.dart';
 import '../widgets/book_card_horizontal.dart';
@@ -54,7 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           _username = fetchedName;
           _initials = fetchedName.isNotEmpty ? fetchedName[0].toUpperCase() : 'R';
-          _profileImageBase64 = data['profileImage'] as String?; // ÚJ
+          _profileImageBase64 = data['profileImage'] as String?;
         });
       }
     });
@@ -212,10 +213,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                   ),
-                    UserAvatar(
-                    initials: _initials,
-                    radius: 24,
-                    imageUrl: _profileImageBase64, // base64 string
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const EditProfileScreen()),
+                      ).then((_) {
+                        // Ha visszatérünk, újratölthetjük az adatokat
+                        if (mounted) {
+                           _listenToUserProfile(currentUser.uid);
+                        }
+                      });
+                    },
+                    child: UserAvatar(
+                      initials: _initials,
+                      radius: 24,
+                      imageUrl: _profileImageBase64,
+                    ),
                   ),
                 ],
               ),
@@ -451,7 +464,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // MÓDOSÍTVA: Base64 borító
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
                                 child: SizedBox(

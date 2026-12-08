@@ -1,7 +1,6 @@
+// lib/services/message_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-
-import '../models/message.dart';
 
 class MessageService {
   MessageService({
@@ -19,13 +18,9 @@ class MessageService {
 
   User _requireCurrentUser() {
     final User? user = _firebaseAuth.currentUser;
-
     if (user == null) {
-      throw StateError(
-        'You must be logged in to use messages.',
-      );
+      throw StateError('You must be logged in to use messages.');
     }
-
     return user;
   }
 
@@ -34,145 +29,84 @@ class MessageService {
     required String content,
   }) async {
     final User user = _requireCurrentUser();
-
     final String normalizedReceiverId = receiverId.trim();
-
     final String normalizedContent = content.trim();
 
     if (normalizedReceiverId.isEmpty) {
-      throw ArgumentError(
-        'The receiver ID cannot be empty.',
-      );
+      throw ArgumentError('The receiver ID cannot be empty.');
     }
-
     if (normalizedReceiverId == user.uid) {
-      throw ArgumentError(
-        'You cannot send a message to yourself.',
-      );
+      throw ArgumentError('You cannot send a message to yourself.');
     }
-
     if (normalizedContent.isEmpty) {
-      throw ArgumentError(
-        'The message cannot be empty.',
-      );
+      throw ArgumentError('The message cannot be empty.');
     }
-
     if (normalizedContent.length > 2000) {
-      throw ArgumentError(
-        'The message cannot be longer than '
-        '2000 characters.',
-      );
+      throw ArgumentError('The message cannot be longer than 2000 characters.');
     }
 
     final DocumentReference<Map<String, dynamic>> document =
-        await _messages.add(
-      <String, dynamic>{
-        'senderId': user.uid,
-        'receiverId': normalizedReceiverId,
-        'content': normalizedContent,
-        'type': 'text',
-        'sentAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-      },
-    );
+        await _messages.add(<String, dynamic>{
+      'senderId': user.uid,
+      'receiverId': normalizedReceiverId,
+      'content': normalizedContent,
+      'sentAt': FieldValue.serverTimestamp(),
+      'isRead': false,
+    });
 
     return document.id;
   }
 
-Future<String> sendBookMessage({
-  required String receiverId,
-  required String bookId,
-  required String bookTitle,
-  required String bookAuthor,
-  String? bookCoverUrl,
-}) async {
-  final User user = _requireCurrentUser();
+  Future<String> sendBookMessage({
+    required String receiverId,
+    required String bookId,
+  }) async {
+    final User user = _requireCurrentUser();
+    final String normalizedReceiverId = receiverId.trim();
+    final String normalizedBookId = bookId.trim();
 
-  final String normalizedReceiverId = receiverId.trim();
-  final String normalizedBookId = bookId.trim();
-  final String normalizedBookTitle = bookTitle.trim();
-  final String normalizedBookAuthor = bookAuthor.trim();
-  final String? normalizedBookCoverUrl =
-      bookCoverUrl?.trim().isNotEmpty == true
-          ? bookCoverUrl!.trim()
-          : null;
+    if (normalizedReceiverId.isEmpty) {
+      throw ArgumentError('The receiver ID cannot be empty.');
+    }
+    if (normalizedReceiverId == user.uid) {
+      throw ArgumentError('You cannot send a message to yourself.');
+    }
+    if (normalizedBookId.isEmpty) {
+      throw ArgumentError('The book ID cannot be empty.');
+    }
 
-  if (normalizedReceiverId.isEmpty) {
-    throw ArgumentError(
-      'The receiver ID cannot be empty.',
-    );
-  }
-
-  if (normalizedReceiverId == user.uid) {
-    throw ArgumentError(
-      'You cannot send a message to yourself.',
-    );
-  }
-
-  if (normalizedBookId.isEmpty) {
-    throw ArgumentError(
-      'The book ID cannot be empty.',
-    );
-  }
-
-  if (normalizedBookTitle.isEmpty) {
-    throw ArgumentError(
-      'The book title cannot be empty.',
-    );
-  }
-
-  final DocumentReference<Map<String, dynamic>> document =
-      await _messages.add(
-    <String, dynamic>{
+    final DocumentReference<Map<String, dynamic>> document =
+        await _messages.add(<String, dynamic>{
       'senderId': user.uid,
       'receiverId': normalizedReceiverId,
       'content': '',
-      'type': 'book',
       'bookId': normalizedBookId,
-      'bookTitle': normalizedBookTitle,
-      'bookAuthor': normalizedBookAuthor,
-      'bookCoverUrl': normalizedBookCoverUrl,
       'sentAt': FieldValue.serverTimestamp(),
       'isRead': false,
-    },
-  );
+    });
 
-  return document.id;
-}
+    return document.id;
+  }
 
-  Future<List<Message>> getConversation(
+  Future<List<Map<String, dynamic>>> getConversation(
     String otherUserId,
   ) async {
     final User user = _requireCurrentUser();
-
     final String normalizedOtherUserId = otherUserId.trim();
 
     if (normalizedOtherUserId.isEmpty) {
-      return <Message>[];
+      return <Map<String, dynamic>>[];
     }
 
     final Future<QuerySnapshot<Map<String, dynamic>>> sentRequest = _messages
-        .where(
-          'senderId',
-          isEqualTo: user.uid,
-        )
-        .where(
-          'receiverId',
-          isEqualTo: normalizedOtherUserId,
-        )
+        .where('senderId', isEqualTo: user.uid)
+        .where('receiverId', isEqualTo: normalizedOtherUserId)
         .get();
 
-    final Future<QuerySnapshot<Map<String, dynamic>>> receivedRequest =
-        _messages
-            .where(
-              'senderId',
-              isEqualTo: normalizedOtherUserId,
-            )
-            .where(
-              'receiverId',
-              isEqualTo: user.uid,
-            )
-            .get();
+    final Future<QuerySnapshot<Map<String, dynamic>>> receivedRequest = _messages
+        .where('senderId', isEqualTo: normalizedOtherUserId)
+        .where('receiverId', isEqualTo: user.uid)
+        .get();
 
     final List<QuerySnapshot<Map<String, dynamic>>> results = await Future.wait(
       <Future<QuerySnapshot<Map<String, dynamic>>>>[
@@ -181,37 +115,32 @@ Future<String> sendBookMessage({
       ],
     );
 
-    final List<Message> messages = <Message>[
-      ...results[0].docs.map(
-            Message.fromFirestore,
-          ),
-      ...results[1].docs.map(
-            Message.fromFirestore,
-          ),
+    final List<Map<String, dynamic>> messages = <Map<String, dynamic>>[
+      ...results[0].docs.map((doc) => {'id': doc.id, ...doc.data()}),
+      ...results[1].docs.map((doc) => {'id': doc.id, ...doc.data()}),
     ];
 
-    messages.sort(_compareBySentAt);
+    messages.sort((a, b) {
+      final aTime = (a['sentAt'] as Timestamp?)?.toDate() ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final bTime = (b['sentAt'] as Timestamp?)?.toDate() ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      return aTime.compareTo(bTime);
+    });
 
     return messages;
   }
 
-  Future<List<Message>> getCurrentUserMessages() async {
+  Future<List<Map<String, dynamic>>> getCurrentUserMessages() async {
     final User user = _requireCurrentUser();
 
     final Future<QuerySnapshot<Map<String, dynamic>>> sentRequest = _messages
-        .where(
-          'senderId',
-          isEqualTo: user.uid,
-        )
+        .where('senderId', isEqualTo: user.uid)
         .get();
 
-    final Future<QuerySnapshot<Map<String, dynamic>>> receivedRequest =
-        _messages
-            .where(
-              'receiverId',
-              isEqualTo: user.uid,
-            )
-            .get();
+    final Future<QuerySnapshot<Map<String, dynamic>>> receivedRequest = _messages
+        .where('receiverId', isEqualTo: user.uid)
+        .get();
 
     final List<QuerySnapshot<Map<String, dynamic>>> results = await Future.wait(
       <Future<QuerySnapshot<Map<String, dynamic>>>>[
@@ -220,36 +149,35 @@ Future<String> sendBookMessage({
       ],
     );
 
-    final Map<String, Message> uniqueMessages = <String, Message>{};
+    final Map<String, Map<String, dynamic>> uniqueMessages =
+        <String, Map<String, dynamic>>{};
 
     for (final QueryDocumentSnapshot<Map<String, dynamic>> document
         in <QueryDocumentSnapshot<Map<String, dynamic>>>[
       ...results[0].docs,
       ...results[1].docs,
     ]) {
-      uniqueMessages[document.id] = Message.fromFirestore(document);
+      uniqueMessages[document.id] = {'id': document.id, ...document.data()};
     }
 
-    final List<Message> messages = uniqueMessages.values.toList()
-      ..sort(_compareBySentAt);
+    final List<Map<String, dynamic>> messages = uniqueMessages.values.toList()
+      ..sort((a, b) {
+        final aTime = (a['sentAt'] as Timestamp?)?.toDate() ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final bTime = (b['sentAt'] as Timestamp?)?.toDate() ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return aTime.compareTo(bTime);
+      });
 
     return messages;
   }
 
-  Future<void> markConversationAsRead(
-    String otherUserId,
-  ) async {
+  Future<void> markConversationAsRead(String otherUserId) async {
     final User user = _requireCurrentUser();
 
     final QuerySnapshot<Map<String, dynamic>> snapshot = await _messages
-        .where(
-          'senderId',
-          isEqualTo: otherUserId.trim(),
-        )
-        .where(
-          'receiverId',
-          isEqualTo: user.uid,
-        )
+        .where('senderId', isEqualTo: otherUserId.trim())
+        .where('receiverId', isEqualTo: user.uid)
         .get();
 
     final WriteBatch batch = _firestore.batch();
@@ -258,13 +186,7 @@ Future<String> sendBookMessage({
     for (final QueryDocumentSnapshot<Map<String, dynamic>> document
         in snapshot.docs) {
       if (document.data()['isRead'] != true) {
-        batch.update(
-          document.reference,
-          <String, dynamic>{
-            'isRead': true,
-          },
-        );
-
+        batch.update(document.reference, <String, dynamic>{'isRead': true});
         hasUpdates = true;
       }
     }
@@ -274,14 +196,11 @@ Future<String> sendBookMessage({
     }
   }
 
-  Future<void> deleteMessage(
-    String messageId,
-  ) async {
+  Future<void> deleteMessage(String messageId) async {
     final User user = _requireCurrentUser();
 
-    final DocumentReference<Map<String, dynamic>> reference = _messages.doc(
-      messageId.trim(),
-    );
+    final DocumentReference<Map<String, dynamic>> reference =
+        _messages.doc(messageId.trim());
 
     final DocumentSnapshot<Map<String, dynamic>> snapshot =
         await reference.get();
@@ -293,9 +212,7 @@ Future<String> sendBookMessage({
     final Map<String, dynamic> data = snapshot.data() ?? <String, dynamic>{};
 
     if (data['senderId'] != user.uid) {
-      throw StateError(
-        'Only the sender can delete this message.',
-      );
+      throw StateError('Only the sender can delete this message.');
     }
 
     await reference.delete();
@@ -305,29 +222,10 @@ Future<String> sendBookMessage({
     final User user = _requireCurrentUser();
 
     final QuerySnapshot<Map<String, dynamic>> snapshot = await _messages
-        .where(
-          'receiverId',
-          isEqualTo: user.uid,
-        )
-        .where(
-          'isRead',
-          isEqualTo: false,
-        )
+        .where('receiverId', isEqualTo: user.uid)
+        .where('isRead', isEqualTo: false)
         .get();
 
     return snapshot.size;
-  }
-
-  int _compareBySentAt(
-    Message first,
-    Message second,
-  ) {
-    final DateTime firstDate =
-        first.sentAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-
-    final DateTime secondDate =
-        second.sentAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-
-    return firstDate.compareTo(secondDate);
   }
 }
