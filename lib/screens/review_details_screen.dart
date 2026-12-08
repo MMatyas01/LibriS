@@ -1,495 +1,362 @@
+import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../widgets/comment_card.dart';
 import '../widgets/user_avatar.dart';
 
 class ReviewDetailsScreen extends StatefulWidget {
-  const ReviewDetailsScreen({
-    super.key,
-    required this.reviewId,
-  });
-
   final String reviewId;
+
+  const ReviewDetailsScreen({super.key, required this.reviewId});
 
   @override
   State<ReviewDetailsScreen> createState() => _ReviewDetailsScreenState();
 }
 
 class _ReviewDetailsScreenState extends State<ReviewDetailsScreen> {
-  final TextEditingController _commentController = TextEditingController();
-
-  bool _isSendingComment = false;
-  bool _isUpdatingLike = false;
+  final GlobalKey _commentsSectionKey = GlobalKey();
+  bool _hasScrolled = false;
 
   @override
-  void dispose() {
-    _commentController.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    // ÚJ: Amikor megnyitjuk a review-t, jelöljük "látottnak" a kommenteket
+    _markCommentsAsSeen();
   }
 
-  Future<void> _toggleLike(bool isCurrentlyLiked) async {
-    final User? currentUser = FirebaseAuth.instance.currentUser;
-    if (currentUser == null || _isUpdatingLike) return;
-
-    setState(() => _isUpdatingLike = true);
+  Future<void> _markCommentsAsSeen() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
 
     try {
-      final DocumentSnapshot<Map<String, dynamic>> userSnapshot =
-          await FirebaseFirestore.instance
-              .collection('users')
-              .doc(currentUser.uid)
-              .get();
-      final String visibility =
-          (userSnapshot.data()?['accountVisibility'] as String? ?? 'private')
-              .trim();
-
-      if (visibility != 'public') {
-        _showMessage(
-          "You can't use this feature while your account is private.",
-        );
-        return;
-      }
-
-      await FirebaseFirestore.instance
+      // 1. Lekérjük a review-t, hogy lássuk, ki a tulajdonos
+      final reviewDoc = await FirebaseFirestore.instance
           .collection('reviews')
           .doc(widget.reviewId)
-          .update(<String, dynamic>{
-        'likedBy': isCurrentlyLiked
-            ? FieldValue.arrayRemove(<String>[currentUser.uid])
-            : FieldValue.arrayUnion(<String>[currentUser.uid]),
-      });
-    } on FirebaseException catch (error) {
-      _showMessage(
-        error.code == 'permission-denied'
-            ? 'You do not have permission to change this like.'
-            : error.message ?? 'Unable to update the like.',
-      );
-    } catch (_) {
-      _showMessage('Unable to update the like.');
-    } finally {
-      if (mounted) setState(() => _isUpdatingLike = false);
+          .get();
+      
+      if (!reviewDoc.exists) return;
+      final reviewData = reviewDoc.data();
+      
+      // Csak akkor jelöljük látottnak, ha mi vagyunk a tulajdonosok
+      if (reviewData?['userId'] != user.uid) return;
+
+      // 2. Lekérjük az összes kommentet ehhez a review-hoz
+      final commentsSnapshot = await FirebaseFirestore.instance
+          .collection('review_comments')
+          .where('reviewId', isEqualTo: widget.reviewId)
+          .get();
+
+      final batch = FirebaseFirestore.instance.batch();
+      bool hasChanges = false;
+
+      for (final doc in commentsSnapshot.docs) {
+        final data = doc.data();
+        // Ha a komment nem a miénk, és még nem láttuk, frissítjük
+        if (data['userId'] != user.uid && data['seenByReviewOwnerAt'] == null) {
+          batch.update(doc.reference, {
+            'seenByReviewOwnerAt': FieldValue.serverTimestamp(),
+          });
+          hasChanges = true;
+        }
+      }
+
+      if (hasChanges) {
+        await batch.commit();
+      }
+    } catch (e) {
+      debugPrint('Error marking comments as seen: $e');
     }
   }
 
-  Future<void> _sendComment() async {
-    final User? currentUser = FirebaseAuth.instance.currentUser;
-    final String text = _commentController.text.trim();
+  Future<void> _deleteReview() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Review'),
+        content: const Text('Are you sure you want to delete this review?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
 
-    if (currentUser == null || _isSendingComment) return;
-    if (text.isEmpty) {
-      _showMessage('Write a comment before sending.');
+    if (confirmed == true) {
+      try {
+        await FirebaseFirestore.instance.collection('reviews').doc(widget.reviewId).delete();
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error deleting review: $e')),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _toggleLikeReview(bool isCurrentlyLiked) async {
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) return;
+
+    final userDoc = await FirebaseFirestore.instance.collection('users').doc(currentUser.uid).get();
+    final accountVisibility = userDoc.data()?['accountVisibility'] ?? 'private';
+
+    if (accountVisibility == 'private') {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("You can't use this feature, your account is private."),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
       return;
     }
-    if (text.length > 1000) {
-      _showMessage('The comment cannot be longer than 1000 characters.');
-      return;
-    }
 
-    FocusScope.of(context).unfocus();
-    setState(() => _isSendingComment = true);
+    final reviewRef = FirebaseFirestore.instance.collection('reviews').doc(widget.reviewId);
 
     try {
-      await FirebaseFirestore.instance
-          .collection('review_comments')
-          .add(<String, dynamic>{
-        'reviewId': widget.reviewId,
-        'userId': currentUser.uid,
-        'text': text,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-        'seenByReviewOwnerAt': null,
-      });
-
-      _commentController.clear();
-    } on FirebaseException catch (error) {
-      _showMessage(
-        error.code == 'permission-denied'
-            ? 'You do not have permission to publish this comment.'
-            : error.message ?? 'Unable to publish the comment.',
-      );
-    } catch (_) {
-      _showMessage('Unable to publish the comment.');
-    } finally {
-      if (mounted) setState(() => _isSendingComment = false);
+      if (isCurrentlyLiked) {
+        await reviewRef.update({
+          'likedBy': FieldValue.arrayRemove([currentUser.uid]),
+        });
+      } else {
+        await reviewRef.update({
+          'likedBy': FieldValue.arrayUnion([currentUser.uid]),
+        });
+      }
+    } catch (e) {
+      debugPrint('Error toggling like: $e');
     }
   }
 
-  void _showMessage(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String _initials(String username) {
-    final List<String> parts = username
-        .trim()
-        .split(RegExp(r'[\s._-]+'))
-        .where((part) => part.isNotEmpty)
-        .toList();
-
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
-    if (parts.isNotEmpty && parts.first.length >= 2) {
-      return parts.first.substring(0, 2).toUpperCase();
-    }
+  String _getInitials(String name) {
+    final parts = name.trim().split(RegExp(r'[\s._-]+')).where((part) => part.isNotEmpty).toList();
+    if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    if (parts.isNotEmpty && parts.first.length >= 2) return parts.first.substring(0, 2).toUpperCase();
     return parts.isNotEmpty ? parts.first[0].toUpperCase() : 'AR';
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+
     return Scaffold(
-      backgroundColor: AppColors.ivory,
-      appBar: AppBar(title: const Text('Review')),
-      body: SafeArea(
-        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('reviews')
-              .doc(widget.reviewId)
-              .snapshots(),
-          builder: (context, reviewSnapshot) {
-            if (reviewSnapshot.hasError) {
-              return const Center(
-                child: Text(
-                  'Unable to load the review.',
-                  style: TextStyle(color: AppColors.error),
-                ),
-              );
-            }
-            if (reviewSnapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (!reviewSnapshot.hasData || !reviewSnapshot.data!.exists) {
-              return const Center(child: Text('Review not found.'));
-            }
-
-            final Map<String, dynamic> review =
-                reviewSnapshot.data!.data() ?? <String, dynamic>{};
-            final String reviewUserId =
-                (review['userId'] as String? ?? '').trim();
-            final int rating = (review['rating'] as num?)?.toInt() ?? 0;
-            final String reviewText =
-                (review['text'] as String? ?? 'No review text provided.').trim();
-            final List<dynamic> likedBy =
-                review['likedBy'] as List<dynamic>? ?? <dynamic>[];
-            final String? currentUserId = FirebaseAuth.instance.currentUser?.uid;
-            final bool isLiked =
-                currentUserId != null && likedBy.contains(currentUserId);
-
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final bool isPortrait =
-                    constraints.maxHeight >= constraints.maxWidth;
-                final double contentWidth =
-                    constraints.maxWidth * (isPortrait ? 1 : 0.58);
-                final double horizontalPadding =
-                    contentWidth * (isPortrait ? 0.055 : 0.025);
-
-                return Align(
-                  alignment: Alignment.topCenter,
-                  child: SizedBox(
-                    width: contentWidth,
-                    height: constraints.maxHeight,
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
-                        constraints.maxHeight * 0.025,
-                        horizontalPadding,
-                        constraints.maxHeight * 0.04,
-                      ),
-                      children: [
-                        _ReviewHeader(
-                          userId: reviewUserId,
-                          rating: rating,
-                          initialsBuilder: _initials,
-                        ),
-                        const SizedBox(height: 18),
-                        Text(
-                          reviewText,
-                          style: const TextStyle(
-                            color: AppColors.charcoal,
-                            fontSize: 16,
-                            height: 1.5,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        _ReviewMetrics(
-                          reviewId: widget.reviewId,
-                          likeCount: likedBy.length,
-                          isLiked: isLiked,
-                          isUpdatingLike: _isUpdatingLike,
-                          onLike: () => _toggleLike(isLiked),
-                        ),
-                        const Divider(height: 40),
-                        Text(
-                          'Comments',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
-                              ?.copyWith(
-                                color: AppColors.charcoal,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
-                        const SizedBox(height: 14),
-                        _CommentComposer(
-                          controller: _commentController,
-                          isSending: _isSendingComment,
-                          onSend: _sendComment,
-                        ),
-                        const SizedBox(height: 18),
-                        _CommentsList(reviewId: widget.reviewId),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            );
-          },
+      backgroundColor: theme.scaffoldBackgroundColor,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: AppColors.charcoal),
+        title: const Text(
+          'Review',
+          style: TextStyle(color: AppColors.charcoal, fontFamily: 'Serif', fontWeight: FontWeight.bold),
         ),
       ),
-    );
-  }
-}
+      body: StreamBuilder<DocumentSnapshot>(
+        stream: FirebaseFirestore.instance.collection('reviews').doc(widget.reviewId).snapshots(),
+        builder: (context, reviewSnapshot) {
+          if (reviewSnapshot.hasError) {
+            return Center(child: Text('Error: ${reviewSnapshot.error}', style: const TextStyle(color: Colors.red)));
+          }
+          if (reviewSnapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (!reviewSnapshot.hasData || !reviewSnapshot.data!.exists) {
+            return const Center(child: Text('Review not found.'));
+          }
 
-class _ReviewHeader extends StatelessWidget {
-  const _ReviewHeader({
-    required this.userId,
-    required this.rating,
-    required this.initialsBuilder,
-  });
+          final review = reviewSnapshot.data!.data() as Map<String, dynamic>;
+          final userId = review['userId'] ?? '';
+          final rating = (review['rating'] ?? 0) as int;
+          final title = review['reviewTitle'] ?? '';
+          final body = review['reviewBody'] ?? review['text'] ?? 'No review text provided.';
+          final List likedBy = review['likedBy'] ?? [];
+          final likesCount = likedBy.length;
+          final isLiked = currentUserId != null && likedBy.contains(currentUserId);
 
-  final String userId;
-  final int rating;
-  final String Function(String) initialsBuilder;
+          // ÚJ: Ha a user kommentelt ehhez a review-hoz, gördüljünk a kommentekhez
+          if (!_hasScrolled && currentUserId != null) {
+            FirebaseFirestore.instance
+                .collection('review_comments')
+                .where('reviewId', isEqualTo: widget.reviewId)
+                .where('userId', isEqualTo: currentUserId)
+                .limit(1)
+                .get()
+                .then((snapshot) {
+              if (snapshot.docs.isNotEmpty && mounted) {
+                setState(() => _hasScrolled = true);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final context = _commentsSectionKey.currentContext;
+                  if (context != null) {
+                    Scrollable.ensureVisible(
+                      context,
+                      duration: const Duration(milliseconds: 300),
+                      alignment: 0.1,
+                      curve: Curves.easeInOut,
+                    );
+                  }
+                });
+              }
+            });
+          }
 
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
-      builder: (context, snapshot) {
-        final Map<String, dynamic>? userData = snapshot.data?.data();
-        final String username =
-            (userData?['username'] as String? ?? 'Anonymous Reader').trim();
-        final String profileImage =
-            (userData?['profileImage'] as String? ?? '').trim();
-
-        return Row(
-          children: [
-            UserAvatar(
-              initials: initialsBuilder(username),
-              radius: 22,
-              imageUrl: profileImage.isEmpty ? null : profileImage,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                username,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.charcoal,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-            ),
-            Wrap(
-              spacing: 1,
-              children: List<Widget>.generate(
-                5,
-                (index) => Icon(
-                  index < rating ? Icons.star : Icons.star_border,
-                  color: AppColors.terracotta,
-                  size: 18,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _ReviewMetrics extends StatelessWidget {
-  const _ReviewMetrics({
-    required this.reviewId,
-    required this.likeCount,
-    required this.isLiked,
-    required this.isUpdatingLike,
-    required this.onLike,
-  });
-
-  final String reviewId;
-  final int likeCount;
-  final bool isLiked;
-  final bool isUpdatingLike;
-  final VoidCallback onLike;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        InkWell(
-          onTap: isUpdatingLike ? null : onLike,
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: Row(
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(20.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (isUpdatingLike)
-                  const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  Icon(
-                    isLiked ? Icons.favorite : Icons.favorite_border,
-                    color: isLiked ? Colors.red : AppColors.secondary,
-                    size: 18,
-                  ),
-                const SizedBox(width: 5),
-                Text(
-                  '$likeCount likes',
-                  style: TextStyle(
-                    color: isLiked ? Colors.red : AppColors.secondary,
-                    fontWeight: isLiked ? FontWeight.bold : FontWeight.normal,
-                  ),
+                // FŐ REVIEW FEJLÉCE
+                FutureBuilder<DocumentSnapshot>(
+                  future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
+                  builder: (context, userSnapshot) {
+                    String userName = 'Anonymous Reader';
+                    String? profileImageBase64;
+
+                    if (userSnapshot.hasData && userSnapshot.data!.exists && !userSnapshot.hasError) {
+                      final userData = userSnapshot.data!.data() as Map<String, dynamic>;
+                      if (userData['accountVisibility'] == 'public' || userId == currentUserId) {
+                        userName = userData['username'] ?? userData['email']?.split('@').first ?? 'Reader';
+                        profileImageBase64 = userData['profileImage'] as String?;
+                      }
+                    }
+
+                    return Row(
+                      children: [
+                        UserAvatar(
+                          initials: _getInitials(userName),
+                          radius: 20,
+                          imageUrl: profileImageBase64,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(userName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                        ),
+                        // ÚJ: Törlés gomb, ha a user a tulajdonos
+                        if (currentUserId == userId)
+                          IconButton(
+                            onPressed: _deleteReview,
+                            icon: const Icon(Icons.delete_outline, color: Colors.red),
+                            tooltip: 'Delete review',
+                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(5, (index) {
+                            return Icon(index < rating ? Icons.star : Icons.star_border, color: Colors.orange, size: 18);
+                          }),
+                        ),
+                      ],
+                    );
+                  },
                 ),
+                const SizedBox(height: 16),
+                if (title.isNotEmpty) ...[
+                  Text(title, style: const TextStyle(fontFamily: 'Serif', fontWeight: FontWeight.bold, fontSize: 22, color: AppColors.charcoal)),
+                  const SizedBox(height: 8),
+                ],
+                Text(body, style: const TextStyle(fontSize: 16, height: 1.5, color: AppColors.charcoal)),
+                const SizedBox(height: 16),
+
+                Row(
+                  children: [
+                    GestureDetector(
+                      onTap: () => _toggleLikeReview(isLiked),
+                      child: Row(
+                        children: [
+                          Icon(isLiked ? Icons.favorite : Icons.favorite_border, color: isLiked ? Colors.red : Colors.grey[600], size: 18),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$likesCount likes',
+                            style: TextStyle(color: isLiked ? Colors.red : Colors.grey[600], fontWeight: isLiked ? FontWeight.bold : FontWeight.normal),
+                          ),
+                        ],
+                      ),
+                    ),
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance.collection('review_comments').where('reviewId', isEqualTo: widget.reviewId).snapshots(),
+                      builder: (context, commentsSnapshot) {
+                        if (commentsSnapshot.hasError) {
+                          return Text(' · Error loading comments', style: TextStyle(color: Colors.red[300]));
+                        }
+                        int commentsCount = 0;
+                        if (commentsSnapshot.hasData) commentsCount = commentsSnapshot.data!.docs.length;
+                        return Text(' · $commentsCount comments', style: TextStyle(color: Colors.grey[600]));
+                      },
+                    ),
+                  ],
+                ),
+                const Divider(height: 40),
+
+                // KOMMENTEK
+                Column(
+                  key: _commentsSectionKey,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Comments', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Serif', color: AppColors.charcoal)),
+                    const SizedBox(height: 16),
+
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('review_comments')
+                          .where('reviewId', isEqualTo: widget.reviewId)
+                          .orderBy('createdAt', descending: false)
+                          .snapshots(),
+                      builder: (context, commentsSnapshot) {
+                        if (commentsSnapshot.hasError) {
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            color: Colors.red.withValues(alpha: 0.1),
+                            child: Text(
+                              'Error loading comments: ${commentsSnapshot.error}',
+                              style: const TextStyle(color: Colors.red, fontSize: 12),
+                            ),
+                          );
+                        }
+
+                        if (commentsSnapshot.connectionState == ConnectionState.waiting) {
+                          return const Center(child: CircularProgressIndicator());
+                        }
+                        if (!commentsSnapshot.hasData || commentsSnapshot.data!.docs.isEmpty) {
+                          return const Text('No comments yet.', style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic));
+                        }
+
+                        return ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: commentsSnapshot.data!.docs.length,
+                          itemBuilder: (context, index) {
+                            final doc = commentsSnapshot.data!.docs[index];
+                            final commentData = doc.data() as Map<String, dynamic>;
+
+                            return CommentCard(
+                              commentId: doc.id,
+                              comment: commentData,
+                              showActions: true,
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 40),
               ],
             ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('review_comments')
-              .where('reviewId', isEqualTo: reviewId)
-              .snapshots(),
-          builder: (context, snapshot) {
-            return Text(
-              '· ${snapshot.data?.docs.length ?? 0} comments',
-              style: const TextStyle(color: AppColors.secondary),
-            );
-          },
-        ),
-      ],
-    );
-  }
-}
-
-class _CommentsList extends StatelessWidget {
-  const _CommentsList({required this.reviewId});
-
-  final String reviewId;
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('review_comments')
-          .where('reviewId', isEqualTo: reviewId)
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return const Text(
-            'Unable to load comments.',
-            style: TextStyle(color: AppColors.error),
           );
-        }
-        if (snapshot.connectionState == ConnectionState.waiting &&
-            !snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        final List<QueryDocumentSnapshot<Map<String, dynamic>>> comments =
-            snapshot.data?.docs.toList() ??
-                <QueryDocumentSnapshot<Map<String, dynamic>>>[];
-        comments.sort((first, second) {
-          final Timestamp? firstDate = first.data()['createdAt'] as Timestamp?;
-          final Timestamp? secondDate = second.data()['createdAt'] as Timestamp?;
-          return (firstDate?.millisecondsSinceEpoch ?? 0)
-              .compareTo(secondDate?.millisecondsSinceEpoch ?? 0);
-        });
-
-        if (comments.isEmpty) {
-          return const Text(
-            'No comments yet.',
-            style: TextStyle(
-              color: AppColors.secondary,
-              fontStyle: FontStyle.italic,
-            ),
-          );
-        }
-
-        return Column(
-          children: comments.map((document) {
-            return CommentCard(
-              commentId: document.id,
-              comment: document.data(),
-              showActions: true,
-            );
-          }).toList(),
-        );
-      },
-    );
-  }
-}
-
-class _CommentComposer extends StatelessWidget {
-  const _CommentComposer({
-    required this.controller,
-    required this.isSending,
-    required this.onSend,
-  });
-
-  final TextEditingController controller;
-  final bool isSending;
-  final VoidCallback onSend;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: TextField(
-            controller: controller,
-            enabled: !isSending,
-            minLines: 1,
-            maxLines: 4,
-            maxLength: 1000,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              hintText: 'Write a comment...',
-              counterText: '',
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: (_) {
-              if (!isSending) onSend();
-            },
-          ),
-        ),
-        const SizedBox(width: 10),
-        IconButton.filled(
-          onPressed: isSending ? null : onSend,
-          tooltip: 'Send comment',
-          icon: isSending
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.white,
-                  ),
-                )
-              : const Icon(Icons.send),
-        ),
-      ],
+        },
+      ),
     );
   }
 }

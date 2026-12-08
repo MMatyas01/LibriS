@@ -1,8 +1,8 @@
+// lib/screens/chat_screen.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../models/message.dart';
 import '../services/message_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/book_cover.dart';
@@ -28,17 +28,15 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final MessageService _messageService = MessageService();
   final FirebaseAuth _firebaseAuth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  final TextEditingController _messageController =
-      TextEditingController();
-
-  final ScrollController _scrollController =
-      ScrollController();
+  final TextEditingController _messageController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   bool _isLoading = true;
   bool _isSending = false;
 
-  List<Message> _messages = <Message>[];
+  List<Map<String, dynamic>> _messages = <Map<String, dynamic>>[];
 
   @override
   void initState() {
@@ -61,14 +59,10 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     try {
-      final List<Message> messages =
-          await _messageService.getConversation(
-        widget.otherUserId,
-      );
+      final List<Map<String, dynamic>> messages =
+          await _messageService.getConversation(widget.otherUserId);
 
-      await _messageService.markConversationAsRead(
-        widget.otherUserId,
-      );
+      await _messageService.markConversationAsRead(widget.otherUserId);
 
       if (!mounted) {
         return;
@@ -89,15 +83,12 @@ class _ChatScreenState extends State<ChatScreen> {
         _isLoading = false;
       });
 
-      _showMessage(
-        _readableError(error),
-      );
+      _showMessage(_readableError(error));
     }
   }
 
   Future<void> _sendMessage() async {
-    final String content =
-        _messageController.text.trim();
+    final String content = _messageController.text.trim();
 
     if (content.isEmpty || _isSending) {
       return;
@@ -118,9 +109,7 @@ class _ChatScreenState extends State<ChatScreen> {
       await _loadConversation();
     } on Exception catch (error) {
       if (mounted) {
-        _showMessage(
-          _readableError(error),
-        );
+        _showMessage(_readableError(error));
       }
     } finally {
       if (mounted) {
@@ -131,37 +120,26 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _openSharedBook(
-    Message message,
-  ) async {
-    final String? bookId = message.bookId;
+  Future<void> _openSharedBook(Map<String, dynamic> message) async {
+    final String? bookId = message['bookId'] as String?;
 
     if (bookId == null || bookId.isEmpty) {
-      _showMessage(
-        'This book is no longer available.',
-      );
+      _showMessage('This book is no longer available.');
       return;
     }
 
     try {
-      final DocumentSnapshot<Map<String, dynamic>>
-          bookDocument =
-          await FirebaseFirestore.instance
-              .collection('books')
-              .doc(bookId)
-              .get();
+      final DocumentSnapshot<Map<String, dynamic>> bookDocument =
+          await _firestore.collection('books').doc(bookId).get();
 
       if (!mounted) {
         return;
       }
 
-      final Map<String, dynamic>? bookData =
-          bookDocument.data();
+      final Map<String, dynamic>? bookData = bookDocument.data();
 
       if (!bookDocument.exists || bookData == null) {
-        _showMessage(
-          'This book is no longer available.',
-        );
+        _showMessage('This book is no longer available.');
         return;
       }
 
@@ -181,53 +159,34 @@ class _ChatScreenState extends State<ChatScreen> {
       }
 
       if (error.code == 'permission-denied') {
-        _showMessage(
-          'You do not have permission to open this book.',
-        );
+        _showMessage('You do not have permission to open this book.');
       } else {
-        _showMessage(
-          'Unable to open the shared book.',
-        );
+        _showMessage('Unable to open the shared book.');
       }
     } on Exception {
       if (mounted) {
-        _showMessage(
-          'Unable to open the shared book.',
-        );
+        _showMessage('Unable to open the shared book.');
       }
     }
   }
 
-  Future<void> _deleteMessage(
-    Message message,
-  ) async {
-    final bool? shouldDelete =
-        await showDialog<bool>(
+  Future<void> _deleteMessage(Map<String, dynamic> message) async {
+    final bool? shouldDelete = await showDialog<bool>(
       context: context,
-      builder: (
-        BuildContext dialogContext,
-      ) {
+      builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: const Text(
-            'Delete message',
-          ),
-          content: const Text(
-            'Are you sure you want to delete this message?',
-          ),
+          title: const Text('Delete message'),
+          content: const Text('Are you sure you want to delete this message?'),
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.of(
-                  dialogContext,
-                ).pop(false);
+                Navigator.of(dialogContext).pop(false);
               },
               child: const Text('Cancel'),
             ),
             FilledButton(
               onPressed: () {
-                Navigator.of(
-                  dialogContext,
-                ).pop(true);
+                Navigator.of(dialogContext).pop(true);
               },
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.error,
@@ -244,16 +203,12 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     try {
-      await _messageService.deleteMessage(
-        message.id,
-      );
+      await _messageService.deleteMessage(message['id'] as String);
 
       await _loadConversation();
     } on Exception catch (error) {
       if (mounted) {
-        _showMessage(
-          _readableError(error),
-        );
+        _showMessage(_readableError(error));
       }
     }
   }
@@ -266,9 +221,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
       _scrollController.animateTo(
         _scrollController.position.maxScrollExtent,
-        duration: const Duration(
-          milliseconds: 250,
-        ),
+        duration: const Duration(milliseconds: 250),
         curve: Curves.easeOut,
       );
     });
@@ -277,51 +230,32 @@ class _ChatScreenState extends State<ChatScreen> {
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-        ),
-      );
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _readableError(Object error) {
     final String message = error.toString();
 
-    if (message.contains(
-      'permission-denied',
-    )) {
+    if (message.contains('permission-denied')) {
       return 'You do not have permission to access this conversation.';
     }
 
-    if (message.startsWith(
-      'Bad state:',
-    )) {
-      return message.replaceFirst(
-        'Bad state: ',
-        '',
-      );
+    if (message.startsWith('Bad state:')) {
+      return message.replaceFirst('Bad state: ', '');
     }
 
-    if (message.startsWith(
-      'Invalid argument(s):',
-    )) {
-      return message.replaceFirst(
-        'Invalid argument(s): ',
-        '',
-      );
+    if (message.startsWith('Invalid argument(s):')) {
+      return message.replaceFirst('Invalid argument(s): ', '');
     }
 
     return 'Unable to complete the message operation.';
   }
 
   String _otherUserInitials() {
-    final String normalized =
-        widget.otherUsername.trim();
+    final String normalized = widget.otherUsername.trim();
 
     if (normalized.length >= 2) {
-      return normalized
-          .substring(0, 2)
-          .toUpperCase();
+      return normalized.substring(0, 2).toUpperCase();
     }
 
     if (normalized.isNotEmpty) {
@@ -331,31 +265,22 @@ class _ChatScreenState extends State<ChatScreen> {
     return 'US';
   }
 
-  String _formatMessageTime(
-    DateTime? dateTime,
-  ) {
+  String _formatMessageTime(DateTime? dateTime) {
     if (dateTime == null) {
       return 'Sending...';
     }
 
-    final DateTime localDate =
-        dateTime.toLocal();
+    final DateTime localDate = dateTime.toLocal();
 
-    final String hour = localDate.hour
-        .toString()
-        .padLeft(2, '0');
-
-    final String minute = localDate.minute
-        .toString()
-        .padLeft(2, '0');
+    final String hour = localDate.hour.toString().padLeft(2, '0');
+    final String minute = localDate.minute.toString().padLeft(2, '0');
 
     return '$hour:$minute';
   }
 
   @override
   Widget build(BuildContext context) {
-    final String? currentUserId =
-        _firebaseAuth.currentUser?.uid;
+    final String? currentUserId = _firebaseAuth.currentUser?.uid;
 
     return Scaffold(
       backgroundColor: AppColors.ivory,
@@ -366,10 +291,9 @@ class _ChatScreenState extends State<ChatScreen> {
             UserAvatar(
               initials: _otherUserInitials(),
               radius: 18,
-              imageUrl:
-                  widget.otherProfileImage.isEmpty
-                      ? null
-                      : widget.otherProfileImage,
+              imageUrl: widget.otherProfileImage.isEmpty
+                  ? null
+                  : widget.otherProfileImage,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -385,9 +309,7 @@ class _ChatScreenState extends State<ChatScreen> {
           IconButton(
             onPressed: _loadConversation,
             tooltip: 'Refresh messages',
-            icon: const Icon(
-              Icons.refresh,
-            ),
+            icon: const Icon(Icons.refresh),
           ),
         ],
       ),
@@ -396,60 +318,42 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             Expanded(
               child: _isLoading
-                  ? const Center(
-                      child:
-                          CircularProgressIndicator(),
-                    )
+                  ? const Center(child: CircularProgressIndicator())
                   : RefreshIndicator(
                       onRefresh: _loadConversation,
                       child: _messages.isEmpty
                           ? const _EmptyChatView()
                           : ListView.builder(
-                              controller:
-                                  _scrollController,
-                              physics:
-                                  const AlwaysScrollableScrollPhysics(),
-                              padding:
-                                  const EdgeInsets
-                                      .fromLTRB(
-                                16,
-                                16,
-                                16,
-                                24,
-                              ),
-                              itemCount:
-                                  _messages.length,
-                              itemBuilder: (
-                                BuildContext context,
-                                int index,
-                              ) {
-                                final Message message =
+                              controller: _scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                              itemCount: _messages.length,
+                              itemBuilder: (BuildContext context, int index) {
+                                final Map<String, dynamic> message =
                                     _messages[index];
 
                                 final bool isOwn =
-                                    message.senderId ==
-                                        currentUserId;
+                                    message['senderId'] == currentUserId;
+
+                                // ÚJ: A type helyett a bookId meglétét vizsgáljuk
+                                final bool isBookMessage =
+                                    message['bookId'] != null;
 
                                 return _MessageBubble(
                                   message: message,
                                   isOwn: isOwn,
-                                  formattedTime:
-                                      _formatMessageTime(
-                                    message.sentAt,
+                                  isBookMessage: isBookMessage,
+                                  formattedTime: _formatMessageTime(
+                                    (message['sentAt'] as Timestamp?)?.toDate(),
                                   ),
-                                  onBookTap:
-                                      message.isBookMessage
-                                          ? () {
-                                              _openSharedBook(
-                                                message,
-                                              );
-                                            }
-                                          : null,
+                                  onBookTap: isBookMessage
+                                      ? () {
+                                          _openSharedBook(message);
+                                        }
+                                      : null,
                                   onLongPress: isOwn
                                       ? () {
-                                          _deleteMessage(
-                                            message,
-                                          );
+                                          _deleteMessage(message);
                                         }
                                       : null,
                                 );
@@ -473,13 +377,15 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
     required this.isOwn,
+    required this.isBookMessage,
     required this.formattedTime,
     required this.onBookTap,
     required this.onLongPress,
   });
 
-  final Message message;
+  final Map<String, dynamic> message;
   final bool isOwn;
+  final bool isBookMessage;
   final String formattedTime;
   final VoidCallback? onBookTap;
   final VoidCallback? onLongPress;
@@ -487,37 +393,25 @@ class _MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Align(
-      alignment: isOwn
-          ? Alignment.centerRight
-          : Alignment.centerLeft,
+      alignment: isOwn ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
         onLongPress: onLongPress,
         child: Container(
-          constraints: const BoxConstraints(
-            maxWidth: 420,
-          ),
-          margin: const EdgeInsets.only(
-            bottom: 10,
-          ),
+          constraints: const BoxConstraints(maxWidth: 420),
+          margin: const EdgeInsets.only(bottom: 10),
           padding: EdgeInsets.fromLTRB(
-            message.isBookMessage ? 8 : 14,
-            message.isBookMessage ? 8 : 10,
-            message.isBookMessage ? 8 : 14,
+            isBookMessage ? 8 : 14,
+            isBookMessage ? 8 : 10,
+            isBookMessage ? 8 : 14,
             8,
           ),
           decoration: BoxDecoration(
-            color: isOwn
-                ? AppColors.forest
-                : AppColors.white,
+            color: isOwn ? AppColors.forest : AppColors.white,
             borderRadius: BorderRadius.only(
               topLeft: const Radius.circular(16),
               topRight: const Radius.circular(16),
-              bottomLeft: Radius.circular(
-                isOwn ? 16 : 4,
-              ),
-              bottomRight: Radius.circular(
-                isOwn ? 4 : 16,
-              ),
+              bottomLeft: Radius.circular(isOwn ? 16 : 4),
+              bottomRight: Radius.circular(isOwn ? 4 : 16),
             ),
             border: isOwn
                 ? null
@@ -526,23 +420,20 @@ class _MessageBubble extends StatelessWidget {
                   ),
           ),
           child: Column(
-            crossAxisAlignment:
-                CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Align(
                 alignment: Alignment.centerLeft,
-                child: message.isBookMessage
+                child: isBookMessage
                     ? _SharedBookCard(
                         message: message,
                         isOwn: isOwn,
                         onTap: onBookTap,
                       )
                     : Text(
-                        message.content,
+                        message['content'] as String? ?? '',
                         style: TextStyle(
-                          color: isOwn
-                              ? AppColors.white
-                              : AppColors.charcoal,
+                          color: isOwn ? AppColors.white : AppColors.charcoal,
                           height: 1.35,
                         ),
                       ),
@@ -555,10 +446,7 @@ class _MessageBubble extends StatelessWidget {
                     formattedTime,
                     style: TextStyle(
                       color: isOwn
-                          ? AppColors.white
-                              .withValues(
-                                alpha: 0.72,
-                              )
+                          ? AppColors.white.withValues(alpha: 0.72)
                           : AppColors.secondary,
                       fontSize: 11,
                     ),
@@ -566,16 +454,11 @@ class _MessageBubble extends StatelessWidget {
                   if (isOwn) ...[
                     const SizedBox(width: 4),
                     Icon(
-                      message.isRead
-                          ? Icons.done_all
-                          : Icons.done,
+                      message['isRead'] == true ? Icons.done_all : Icons.done,
                       size: 15,
-                      color: message.isRead
+                      color: message['isRead'] == true
                           ? AppColors.sage
-                          : AppColors.white
-                              .withValues(
-                                alpha: 0.72,
-                              ),
+                          : AppColors.white.withValues(alpha: 0.72),
                     ),
                   ],
                 ],
@@ -595,123 +478,125 @@ class _SharedBookCard extends StatelessWidget {
     required this.onTap,
   });
 
-  final Message message;
+  final Map<String, dynamic> message;
   final bool isOwn;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final Color primaryColor = isOwn
-        ? AppColors.white
-        : AppColors.charcoal;
+    final Color primaryColor = isOwn ? AppColors.white : AppColors.charcoal;
 
     final Color secondaryColor = isOwn
-        ? AppColors.white.withValues(
-            alpha: 0.75,
-          )
+        ? AppColors.white.withValues(alpha: 0.75)
         : AppColors.secondary;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 280,
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isOwn
-                ? AppColors.white.withValues(
-                    alpha: 0.12,
-                  )
-                : AppColors.ivory,
+    final String? bookId = message['bookId'] as String?;
+
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future: bookId != null && bookId.isNotEmpty
+          ? FirebaseFirestore.instance.collection('books').doc(bookId).get()
+          : null,
+      builder: (context, snapshot) {
+        String title = 'Unknown title';
+        String author = 'Unknown author';
+        String? coverBase64;
+
+        if (snapshot.hasData && snapshot.data!.exists) {
+          final bookData = snapshot.data!.data()!;
+          title = bookData['title'] as String? ?? 'Unknown title';
+          author = bookData['author'] as String? ?? 'Unknown author';
+          coverBase64 = bookData['coverUrl'] as String?;
+        }
+
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isOwn
-                  ? AppColors.white.withValues(
-                      alpha: 0.25,
-                    )
-                  : AppColors.inputBorder,
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment:
-                CrossAxisAlignment.start,
-            children: [
-              BookCover(
-                imageUrl: message.bookCoverUrl,
-                width: 58,
-                borderRadius: 7,
+            child: Container(
+              width: 280,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isOwn
+                    ? AppColors.white.withValues(alpha: 0.12)
+                    : AppColors.ivory,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isOwn
+                      ? AppColors.white.withValues(alpha: 0.25)
+                      : AppColors.inputBorder,
+                ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Shared a book',
-                      style: TextStyle(
-                        color: secondaryColor,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      message.bookTitle ??
-                          'Unknown title',
-                      maxLines: 2,
-                      overflow:
-                          TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: primaryColor,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      message.bookAuthor
-                                  ?.isNotEmpty ==
-                              true
-                          ? message.bookAuthor!
-                          : 'Unknown author',
-                      maxLines: 1,
-                      overflow:
-                          TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: secondaryColor,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  BookCover(
+                    imageUrl: coverBase64,
+                    width: 58,
+                    borderRadius: 7,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.open_in_new,
-                          size: 14,
-                          color: secondaryColor,
-                        ),
-                        const SizedBox(width: 4),
                         Text(
-                          'View book',
+                          'Shared a book',
                           style: TextStyle(
                             color: secondaryColor,
-                            fontSize: 12,
-                            fontWeight:
-                                FontWeight.w600,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
                           ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: primaryColor,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          author,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: secondaryColor,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.open_in_new,
+                              size: 14,
+                              color: secondaryColor,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'View book',
+                              style: TextStyle(
+                                color: secondaryColor,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -730,12 +615,7 @@ class _MessageComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(
-        12,
-        10,
-        12,
-        12,
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       decoration: const BoxDecoration(
         color: AppColors.white,
         border: Border(
@@ -745,8 +625,7 @@ class _MessageComposer extends StatelessWidget {
         ),
       ),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
             child: TextField(
@@ -755,8 +634,7 @@ class _MessageComposer extends StatelessWidget {
               minLines: 1,
               maxLines: 5,
               maxLength: 2000,
-              textCapitalization:
-                  TextCapitalization.sentences,
+              textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
                 hintText: 'Write a message...',
                 counterText: '',
@@ -771,14 +649,12 @@ class _MessageComposer extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           IconButton.filled(
-            onPressed:
-                isSending ? null : onSend,
+            onPressed: isSending ? null : onSend,
             tooltip: 'Send message',
             icon: isSending
                 ? const SizedBox.square(
                     dimension: 20,
-                    child:
-                        CircularProgressIndicator(
+                    child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: AppColors.white,
                     ),
@@ -797,8 +673,7 @@ class _EmptyChatView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      physics:
-          const AlwaysScrollableScrollPhysics(),
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24),
       children: [
         const SizedBox(height: 80),
@@ -811,10 +686,7 @@ class _EmptyChatView extends StatelessWidget {
         Text(
           'Start the conversation',
           textAlign: TextAlign.center,
-          style: Theme.of(context)
-              .textTheme
-              .headlineSmall
-              ?.copyWith(
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                 color: AppColors.charcoal,
               ),
         ),
@@ -822,10 +694,7 @@ class _EmptyChatView extends StatelessWidget {
         Text(
           'Write the first message using the field below.',
           textAlign: TextAlign.center,
-          style: Theme.of(context)
-              .textTheme
-              .bodyMedium
-              ?.copyWith(
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: AppColors.secondary,
               ),
         ),

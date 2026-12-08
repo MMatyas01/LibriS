@@ -1,7 +1,6 @@
+// lib/services/user_search_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-
-import '../models/user_search_result.dart';
 
 class UserSearchService {
   UserSearchService({
@@ -13,51 +12,42 @@ class UserSearchService {
   final FirebaseFirestore _firestore;
   final FirebaseAuth _firebaseAuth;
 
-  Future<List<UserSearchResult>> searchByUsername(
-    String username,
-  ) async {
-    final String normalizedQuery = username.trim().toLowerCase();
+  Future<List<Map<String, dynamic>>> searchByUsername(String username) async {
+    final String query = username.trim().toLowerCase();
 
-    if (normalizedQuery.length < 2) {
-      return <UserSearchResult>[];
+    if (query.length < 3) {
+      return <Map<String, dynamic>>[];
     }
 
     final String? currentUserId = _firebaseAuth.currentUser?.uid;
 
     if (currentUserId == null) {
-      throw StateError(
-        'You must be logged in to search for readers.',
-      );
+      throw StateError('You must be logged in to search for readers.');
     }
 
-    final QuerySnapshot<Map<String, dynamic>> snapshot =
-        await _firestore
-            .collection('users')
-            .where('accountVisibility', isEqualTo: 'public')
-            .limit(100)
-            .get();
+    // Lekérjük az összes publikus felhasználót, és kliens oldalon szűrünk
+    // (mivel a Firestore nem támogatja a "contains" szűrést)
+    final QuerySnapshot<Map<String, dynamic>> snapshot = await _firestore
+        .collection('users')
+        .where('accountVisibility', isEqualTo: 'public')
+        .limit(100) // Biztonsági limit, hogy ne töltsünk le túl sokat
+        .get();
 
-    final List<UserSearchResult> matches = snapshot.docs
-        .where((document) {
-          if (document.id == currentUserId) {
-            return false;
-          }
-
-          final String storedUsername =
-              (document.data()['username'] as String? ?? '')
-                  .trim()
-                  .toLowerCase();
-
-          return storedUsername.startsWith(normalizedQuery);
+    return snapshot.docs
+        .where((doc) => doc.id != currentUserId) // Ne találja meg önmagát
+        .map((doc) {
+          final data = doc.data();
+          return {
+            'id': doc.id,
+            'username': data['username'] as String? ?? '',
+            'profileImage': data['profileImage'] as String? ?? '',
+          };
         })
-        .map(UserSearchResult.fromFirestore)
-        .toList()
-      ..sort(
-        (first, second) => first.username
-            .toLowerCase()
-            .compareTo(second.username.toLowerCase()),
-      );
-
-    return matches.take(10).toList();
+        .where((user) {
+          // Kliensoldali szűrés: a felhasználónév tartalmazza-e a keresett szöveget
+          final String docUsername = (user['username'] as String).toLowerCase();
+          return docUsername.contains(query);
+        })
+        .toList();
   }
 }

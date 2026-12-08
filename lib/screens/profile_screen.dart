@@ -3,11 +3,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'my_reviews_screen.dart';
+import 'my_requests_screen.dart';
 import '../services/auth_service.dart';
 import '../services/preferences_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/review_card.dart';
-import '../widgets/section_header.dart';
 import '../widgets/user_avatar.dart';
 import '../widgets/unread_messages_badge.dart';
 import 'edit_profile_screen.dart';
@@ -30,7 +30,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _isLoading = true;
   String _username = 'Reader';
   String _email = '';
-  String? _profileImageUrl;
+  String? _profileImageBase64;
   int _readingGoal = 0;
   int _books = 0;
   int _finished = 0;
@@ -54,14 +54,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final results = await Future.wait<dynamic>([
         _firestore.collection('users').doc(user.uid).get(),
-        _firestore
-            .collection('library_entries')
-            .where('userId', isEqualTo: user.uid)
-            .get(),
-        _firestore
-            .collection('reviews')
-            .where('userId', isEqualTo: user.uid)
-            .get(),
+        _firestore.collection('library_entries').where('userId', isEqualTo: user.uid).get(),
+        _firestore.collection('reviews').where('userId', isEqualTo: user.uid).get(),
       ]);
 
       final userSnapshot = results[0] as DocumentSnapshot<Map<String, dynamic>>;
@@ -70,22 +64,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       final Map<String, dynamic>? userData = userSnapshot.data();
       final String username = (userData?['username'] as String? ?? '').trim();
-      final String profileImage =
-          (userData?['profileImage'] as String? ?? '').trim();
+      final String profileImage = (userData?['profileImage'] as String? ?? '').trim();
       final Object? goalValue = userData?['readingGoal'];
 
-      final int finished = librarySnapshot.docs
-          .where((doc) => doc.data()['status'] == 'finished')
-          .length;
+      final int finished = librarySnapshot.docs.where((doc) => doc.data()['status'] == 'finished').length;
 
-      final List<QueryDocumentSnapshot<Map<String, dynamic>>> reviewDocs =
-          reviewSnapshot.docs.toList()
-            ..sort((a, b) {
-              final aDate = a.data()['createdAt'] as Timestamp?;
-              final bDate = b.data()['createdAt'] as Timestamp?;
-              return (bDate?.millisecondsSinceEpoch ?? 0)
-                  .compareTo(aDate?.millisecondsSinceEpoch ?? 0);
-            });
+      final List<QueryDocumentSnapshot<Map<String, dynamic>>> reviewDocs = reviewSnapshot.docs.toList()
+        ..sort((a, b) {
+          final aDate = a.data()['createdAt'] as Timestamp?;
+          final bDate = b.data()['createdAt'] as Timestamp?;
+          return (bDate?.millisecondsSinceEpoch ?? 0).compareTo(aDate?.millisecondsSinceEpoch ?? 0);
+        });
 
       final List<_ProfileReview> reviews = await Future.wait(
         reviewDocs.map((doc) async {
@@ -94,11 +83,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           String bookTitle = 'Unknown book';
 
           if (bookId.isNotEmpty) {
-            final bookSnapshot =
-                await _firestore.collection('books').doc(bookId).get();
-            bookTitle =
-                (bookSnapshot.data()?['title'] as String? ?? 'Unknown book')
-                    .trim();
+            final bookSnapshot = await _firestore.collection('books').doc(bookId).get();
+            bookTitle = (bookSnapshot.data()?['title'] as String? ?? 'Unknown book').trim();
           }
 
           return _ProfileReview(
@@ -112,11 +98,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (!mounted) return;
 
       setState(() {
-        _username =
-            username.isNotEmpty ? username : _usernameFromEmail(user.email);
+        _username = username.isNotEmpty ? username : _usernameFromEmail(user.email);
         _email = (userData?['email'] as String? ?? user.email ?? '').trim();
-        _profileImageUrl =
-            profileImage.isNotEmpty ? profileImage : user.photoURL;
+        _profileImageBase64 = profileImage.isNotEmpty ? profileImage : null;
         _readingGoal = goalValue is num ? goalValue.toInt() : 0;
         _books = librarySnapshot.size;
         _finished = finished;
@@ -141,11 +125,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   String _getInitials() {
-    final parts = _username
-        .trim()
-        .split(RegExp(r'[\s._-]+'))
-        .where((part) => part.isNotEmpty)
-        .toList();
+    final parts = _username.trim().split(RegExp(r'[\s._-]+')).where((part) => part.isNotEmpty).toList();
     if (parts.length >= 2) {
       return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
     }
@@ -165,12 +145,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _openPrivacySettings() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const PrivacySettingsScreen()),
-    );
-  }
-
   Future<void> _openReview(String reviewId) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -182,9 +156,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _showAllReviews() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => const MyReviewsScreen(),
-      ),
+      MaterialPageRoute<void>(builder: (_) => const MyReviewsScreen()),
     );
 
     if (mounted) {
@@ -209,8 +181,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.error,
+            ),
             child: const Text('Log out'),
           ),
         ],
@@ -239,16 +214,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 onRefresh: _loadProfile,
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final horizontalPadding =
-                        (constraints.maxWidth * 0.06).clamp(16.0, 32.0);
+                    final horizontalPadding = (constraints.maxWidth * 0.06).clamp(16.0, 32.0);
                     return SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
-                        16,
-                        horizontalPadding,
-                        32,
-                      ),
+                      padding: EdgeInsets.fromLTRB(horizontalPadding, 16, horizontalPadding, 32),
                       child: Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 620),
@@ -256,25 +225,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               _ProfileHeader(
-                                onSettingsPressed: _openPrivacySettings,
+                                onSettingsPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const PrivacySettingsScreen()),
+                                  );
+                                },
+                                onLogoutPressed: _showLogoutDialog,
                               ),
                               const SizedBox(height: 28),
-                              _ProfileIdentity(
-                                username: _username,
-                                email: _email,
-                                initials: _getInitials(),
-                                imageUrl: _profileImageUrl,
-                                readingGoal: _readingGoal,
+                              GestureDetector(
+                                onTap: _openEditProfile,
+                                child: _ProfileIdentity(
+                                  username: _username,
+                                  email: _email,
+                                  initials: _getInitials(),
+                                  imageBase64: _profileImageBase64,
+                                  readingGoal: _readingGoal,
+                                ),
                               ),
                               const SizedBox(height: 20),
                               _ProfileActions(
-                                onEditProfile: _openEditProfile,
+                                onMyRequests: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const MyRequestsScreen()),
+                                  ).then((_) {
+                                    if (mounted) _loadProfile();
+                                  });
+                                },
                                 onMessages: () {
-                                  Navigator.of(context).push<void>(
-                                    MaterialPageRoute(
-                                      builder: (_) => const MessagesScreen(),
-                                    ),
-                                  );
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const MessagesScreen()),
+                                  ).then((_) {
+                                    if (mounted) _loadProfile();
+                                  });
                                 },
                               ),
                               const SizedBox(height: 16),
@@ -284,31 +267,91 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 reviews: _reviews.length,
                               ),
                               const SizedBox(height: 28),
-                              SectionHeader(
-                                title: 'Your reviews',
-                                actionText: 'View all',
-                                onActionTap: _showAllReviews,
+                              // ÚJ: Latest review szekció
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Latest review',
+                                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.charcoal,
+                                        ),
+                                  ),
+                                  StreamBuilder<QuerySnapshot>(
+                                    stream: FirebaseFirestore.instance
+                                        .collection('reviews')
+                                        .where('userId', isEqualTo: _firebaseAuth.currentUser?.uid)
+                                        .snapshots(),
+                                    builder: (context, reviewsSnapshot) {
+                                      return StreamBuilder<QuerySnapshot>(
+                                        stream: FirebaseFirestore.instance
+                                            .collection('review_comments')
+                                            .snapshots(),
+                                        builder: (context, commentsSnapshot) {
+                                          int unseenReviewComments = 0;
+                                          if (reviewsSnapshot.data != null && commentsSnapshot.data != null) {
+                                            final myReviewIds = reviewsSnapshot.data!.docs.map((d) => d.id).toSet();
+                                            unseenReviewComments = commentsSnapshot.data!.docs.where((doc) {
+                                              final data = doc.data() as Map<String, dynamic>;
+                                              final reviewId = data['reviewId'] as String?;
+                                              final commentUserId = data['userId'] as String?;
+                                              final seenAt = data['seenByReviewOwnerAt'];
+                                              
+                                              return myReviewIds.contains(reviewId) && 
+                                                     commentUserId != _firebaseAuth.currentUser?.uid && 
+                                                     seenAt == null;
+                                            }).length;
+                                          }
+
+                                          return Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                              OutlinedButton.icon(
+                                                onPressed: _showAllReviews,
+                                                icon: const Icon(Icons.rate_review_outlined, size: 18),
+                                                label: const Text('My reviews'),
+                                              ),
+                                              if (unseenReviewComments > 0)
+                                                Positioned(
+                                                  top: -4,
+                                                  right: -4,
+                                                  child: Container(
+                                                    padding: const EdgeInsets.all(4),
+                                                    decoration: const BoxDecoration(
+                                                      color: AppColors.error,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    child: Text(
+                                                      unseenReviewComments > 9 ? '9+' : '$unseenReviewComments',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 10,
+                                                        fontWeight: FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          );
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: 12),
                               if (_reviews.isEmpty)
                                 const _EmptyReviewsCard()
                               else
-                                ..._reviews.take(3).map(
-                                      (review) => ReviewCard(
-                                        reviewId: review.id,
-                                        review: review.data,
-                                        showBookTitle: true,
-                                        bookTitle: review.bookTitle,
-                                        showActions: true,
-                                        onTap: () => _openReview(review.id),
-                                      ),
-                                    ),
-                              const SizedBox(height: 20),
-                              _PrivacySettingsTile(
-                                onTap: _openPrivacySettings,
-                              ),
-                              const SizedBox(height: 12),
-                              _LogoutTile(onTap: _showLogoutDialog),
+                                ReviewCard(
+                                  reviewId: _reviews.first.id,
+                                  review: _reviews.first.data,
+                                  showBookTitle: true,
+                                  bookTitle: _reviews.first.bookTitle,
+                                  showActions: false,
+                                  onTap: () => _openReview(_reviews.first.id),
+                                ),
                             ],
                           ),
                         ),
@@ -335,8 +378,12 @@ class _ProfileReview {
 }
 
 class _ProfileHeader extends StatelessWidget {
-  const _ProfileHeader({required this.onSettingsPressed});
+  const _ProfileHeader({
+    required this.onSettingsPressed,
+    required this.onLogoutPressed,
+  });
   final VoidCallback onSettingsPressed;
+  final VoidCallback onLogoutPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -353,6 +400,11 @@ class _ProfileHeader extends StatelessWidget {
           tooltip: 'Privacy settings',
           icon: const Icon(Icons.settings_outlined, color: AppColors.forest),
         ),
+        IconButton(
+          onPressed: onLogoutPressed,
+          tooltip: 'Log out',
+          icon: const Icon(Icons.logout, color: AppColors.error),
+        ),
       ],
     );
   }
@@ -363,26 +415,50 @@ class _ProfileIdentity extends StatelessWidget {
     required this.username,
     required this.email,
     required this.initials,
-    required this.imageUrl,
+    required this.imageBase64,
     required this.readingGoal,
   });
 
   final String username;
   final String email;
   final String initials;
-  final String? imageUrl;
+  final String? imageBase64;
   final int readingGoal;
 
   @override
   Widget build(BuildContext context) {
-    final usableImageUrl =
-        imageUrl?.trim().isNotEmpty == true ? imageUrl : null;
     return Column(
       children: [
-        UserAvatar(
-          initials: initials,
-          radius: 42,
-          imageUrl: usableImageUrl,
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            UserAvatar(
+              initials: initials,
+              radius: 42,
+              imageUrl: imageBase64,
+            ),
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.forest,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: AppColors.ivory,
+                    width: 3,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.edit,
+                  size: 16,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 14),
         Text(
@@ -403,13 +479,9 @@ class _ProfileIdentity extends StatelessWidget {
         ],
         const SizedBox(height: 6),
         Text(
-          readingGoal > 0
-              ? 'Annual reading goal: $readingGoal books'
-              : 'No annual reading goal set.',
+          readingGoal > 0 ? 'Annual reading goal: $readingGoal books' : 'No annual reading goal set.',
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.secondary,
-              ),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.secondary),
         ),
       ],
     );
@@ -418,21 +490,75 @@ class _ProfileIdentity extends StatelessWidget {
 
 class _ProfileActions extends StatelessWidget {
   const _ProfileActions({
-    required this.onEditProfile,
+    required this.onMyRequests,
     required this.onMessages,
   });
-  final VoidCallback onEditProfile;
+  final VoidCallback onMyRequests;
   final VoidCallback onMessages;
+
+  Stream<int> _unseenRequestCountStream() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return Stream.value(0);
+
+    return FirebaseFirestore.instance
+        .collection('book_requests')
+        .where('userId', isEqualTo: user.uid)
+        .snapshots()
+        .map((snap) {
+      return snap.docs.where((doc) {
+        final data = doc.data();
+        final reviewed = data['reviewedAt'] as Timestamp?;
+        final seen = data['seenByUserAt'] as Timestamp?;
+        if (reviewed == null) return false;
+        if (seen == null) return true;
+        return seen.compareTo(reviewed) < 0;
+      }).length;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
         Expanded(
-          child: OutlinedButton.icon(
-            onPressed: onEditProfile,
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            label: const Text('Edit profile'),
+          child: StreamBuilder<int>(
+            stream: _unseenRequestCountStream(),
+            builder: (context, snapshot) {
+              final count = snapshot.data ?? 0;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: onMyRequests,
+                      icon: const Icon(Icons.inbox_outlined, size: 18),
+                      label: const Text('My Requests'),
+                    ),
+                  ),
+                  if (count > 0)
+                    Positioned(
+                      top: -4,
+                      right: -4,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(
+                          color: AppColors.error,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          count > 9 ? '9+' : '$count',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
         const SizedBox(width: 12),
@@ -553,60 +679,6 @@ class _EmptyReviewsCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _PrivacySettingsTile extends StatelessWidget {
-  const _PrivacySettingsTile({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.inputBorder),
-          ),
-          child: const Row(
-            children: [
-              Icon(Icons.privacy_tip_outlined, color: AppColors.forest),
-              SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Privacy & reading visibility',
-                  style: TextStyle(
-                    color: AppColors.charcoal,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Icon(Icons.chevron_right, color: AppColors.secondary),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LogoutTile extends StatelessWidget {
-  const _LogoutTile({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton.icon(
-      onPressed: onTap,
-      icon: const Icon(Icons.logout, color: AppColors.error),
-      label: const Text('Log out', style: TextStyle(color: AppColors.error)),
     );
   }
 }

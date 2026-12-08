@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../theme/app_colors.dart';
+import '../widgets/user_avatar.dart'; // ÚJ IMPORT a profilképhez
 
 class CommentCard extends StatelessWidget {
-  final String commentId; // ÚJ: szükség van az ID-ra a szerkesztéshez/törléshez
+  final String commentId;
   final Map<String, dynamic> comment;
-  final bool showActions; // ÚJ: Ha igaz, megjelenik a kebab menü (ha a user a tulajdonos)
+  final bool showActions; // Ha igaz, megjelenik a kebab menü (ha a user a tulajdonos)
 
   const CommentCard({
     super.key,
@@ -78,6 +79,17 @@ class CommentCard extends StatelessWidget {
     }
   }
 
+  String _getInitials(String name) {
+    final parts = name.trim().split(RegExp(r'[\s._-]+')).where((part) => part.isNotEmpty).toList();
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    }
+    if (parts.isNotEmpty && parts.first.length >= 2) {
+      return parts.first.substring(0, 2).toUpperCase();
+    }
+    return parts.isNotEmpty ? parts.first[0].toUpperCase() : 'AR';
+  }
+
   @override
   Widget build(BuildContext context) {
     final commentUserId = comment['userId'] ?? '';
@@ -88,11 +100,13 @@ class CommentCard extends StatelessWidget {
       future: FirebaseFirestore.instance.collection('users').doc(commentUserId).get(),
       builder: (context, commentUserSnapshot) {
         String commentUserName = 'Anonymous';
-        
+        String? profileImageBase64;
+
         if (commentUserSnapshot.hasData && commentUserSnapshot.data!.exists && !commentUserSnapshot.hasError) {
           final userData = commentUserSnapshot.data!.data() as Map<String, dynamic>;
           if (userData['accountVisibility'] == 'public' || commentUserId == currentUserId) {
             commentUserName = userData['username'] ?? userData['email']?.split('@').first ?? 'Reader';
+            profileImageBase64 = userData['profileImage'] as String?; // Base64 string
           }
         }
 
@@ -108,12 +122,21 @@ class CommentCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(
-                    child: Text(commentUserName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  // ÚJ: Profilkép megjelenítése
+                  UserAvatar(
+                    initials: _getInitials(commentUserName),
+                    radius: 14,
+                    imageUrl: profileImageBase64,
                   ),
-                  // ÚJ: Kebab menü, ha a showActions igaz és a user a tulajdonos
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      commentUserName,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                  ),
+                  // Kebab menü, ha a showActions igaz és a user a tulajdonos
                   if (showActions && currentUserId == commentUserId)
                     PopupMenuButton<String>(
                       padding: EdgeInsets.zero,
@@ -132,7 +155,7 @@ class CommentCard extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 8),
               Text(commentText, style: const TextStyle(fontSize: 14, color: AppColors.charcoal)),
             ],
           ),
