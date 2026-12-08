@@ -6,10 +6,7 @@ import '../services/reading_circle_service.dart';
 import '../theme/app_colors.dart';
 
 class EditReadingCircleScreen extends StatefulWidget {
-  const EditReadingCircleScreen({
-    super.key,
-    required this.circle,
-  });
+  const EditReadingCircleScreen({super.key, required this.circle});
 
   final ReadingCircle circle;
 
@@ -148,9 +145,12 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final bool isWide = constraints.maxWidth > constraints.maxHeight;
-            final double widthFactor = isWide ? 0.62 : 1;
-            final double horizontalPadding = constraints.maxWidth * 0.055;
+            final bool isPortrait =
+                constraints.maxHeight >= constraints.maxWidth;
+            final double contentWidth =
+                constraints.maxWidth * (isPortrait ? 1 : 0.58);
+            final double horizontalPadding =
+                contentWidth * (isPortrait ? 0.055 : 0.025);
             final double verticalGap = constraints.maxHeight * 0.022;
 
             return SingleChildScrollView(
@@ -162,9 +162,10 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
                 horizontalPadding,
                 constraints.maxHeight * 0.04,
               ),
-              child: Center(
-                child: FractionallySizedBox(
-                  widthFactor: widthFactor,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: contentWidth,
                   child: Form(
                     key: _formKey,
                     child: Column(

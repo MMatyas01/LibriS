@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../models/review.dart';
 import '../services/review_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/book_cover.dart';
@@ -30,7 +29,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
   bool _isLoading = true;
   bool _isSaving = false;
   int _rating = 0;
-  Review? _existingReview;
+  Map<String, dynamic>? _existingReview;
 
   @override
   void initState() {
@@ -46,14 +45,14 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
 
   Future<void> _loadExistingReview() async {
     try {
-      final Review? review =
+      final Map<String, dynamic>? review =
           await _reviewService.getCurrentUserReviewForBook(widget.bookId);
       if (!mounted) return;
 
       setState(() {
         _existingReview = review;
-        _rating = review?.rating ?? 0;
-        _textController.text = review?.text ?? '';
+        _rating = (review?['rating'] as num?)?.toInt() ?? 0;
+        _textController.text = (review?['text'] as String? ?? '').trim();
         _isLoading = false;
       });
     } catch (error) {
@@ -84,7 +83,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
     setState(() => _isSaving = true);
 
     try {
-      final Review? existingReview = _existingReview;
+      final Map<String, dynamic>? existingReview = _existingReview;
       if (existingReview == null) {
         await _reviewService.createReview(
           bookId: widget.bookId,
@@ -93,7 +92,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
         );
       } else {
         await _reviewService.updateReview(
-          reviewId: existingReview.id,
+          reviewId: (existingReview['id'] as String? ?? '').trim(),
           rating: _rating,
           text: text,
         );

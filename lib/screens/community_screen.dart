@@ -4,8 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../models/reading_circle.dart';
-import '../models/user_search_result.dart';
 import '../services/reading_circle_service.dart';
 import '../services/user_search_service.dart';
 import '../theme/app_colors.dart';
@@ -38,8 +36,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   List<_CommunityReader> _readers = <_CommunityReader>[];
   List<_CommunityReview> _reviews = <_CommunityReview>[];
-  List<ReadingCircle> _circles = <ReadingCircle>[];
-  List<UserSearchResult> _searchResults = <UserSearchResult>[];
+  List<Map<String, dynamic>> _circles = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _searchResults = <Map<String, dynamic>>[];
 
   @override
   void initState() {
@@ -83,8 +81,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
           results[0] as QuerySnapshot<Map<String, dynamic>>;
       final QuerySnapshot<Map<String, dynamic>> reviewSnapshot =
           results[1] as QuerySnapshot<Map<String, dynamic>>;
-      final List<ReadingCircle> circles =
-          results[2] as List<ReadingCircle>;
+      final List<Map<String, dynamic>> circles =
+          results[2] as List<Map<String, dynamic>>;
 
       final Map<String, _CommunityReader> publicReaders =
           <String, _CommunityReader>{};
@@ -211,7 +209,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
     if (query.isEmpty) {
       setState(() {
-        _searchResults = <UserSearchResult>[];
+        _searchResults = <Map<String, dynamic>>[];
         _errorMessage = null;
       });
       return;
@@ -219,7 +217,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
     if (query.length < 2) {
       setState(() {
-        _searchResults = <UserSearchResult>[];
+        _searchResults = <Map<String, dynamic>>[];
         _errorMessage = 'Enter at least 2 characters.';
       });
       return;
@@ -231,7 +229,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     });
 
     try {
-      final List<UserSearchResult> results =
+      final List<Map<String, dynamic>> results =
           await _userSearchService.searchByUsername(query);
 
       if (!mounted) {
@@ -256,7 +254,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
     setState(() {
       if (query.length < 2) {
-        _searchResults = <UserSearchResult>[];
+        _searchResults = <Map<String, dynamic>>[];
         _errorMessage = null;
       }
     });
@@ -307,11 +305,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
-  Future<void> _openCircle(ReadingCircle circle) async {
+  Future<void> _openCircle(Map<String, dynamic> circle) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => ReadingCircleDetailsScreen(
-          circleId: circle.id,
+          circleId: (circle['id'] as String? ?? '').trim(),
         ),
       ),
     );
@@ -536,14 +534,14 @@ class _CommunityScreenState extends State<CommunityScreen> {
         else
           ..._searchResults.map(
             (user) => _ReaderCard(
-              username: user.username,
-              profileImage: user.profileImage,
-              initials: _initials(user.username),
+              username: (user['username'] as String? ?? '').trim(),
+              profileImage: (user['profileImage'] as String? ?? '').trim(),
+              initials: _initials((user['username'] as String? ?? '').trim()),
               readingGoal: null,
               onMessage: () => _openChat(
-                userId: user.id,
-                username: user.username,
-                profileImage: user.profileImage,
+                userId: (user['id'] as String? ?? '').trim(),
+                username: (user['username'] as String? ?? '').trim(),
+                profileImage: (user['profileImage'] as String? ?? '').trim(),
               ),
             ),
           ),
@@ -733,7 +731,7 @@ class _CommunityCircleCard extends StatelessWidget {
     required this.onTap,
   });
 
-  final ReadingCircle circle;
+  final Map<String, dynamic> circle;
   final VoidCallback onTap;
 
   @override
@@ -770,7 +768,7 @@ class _CommunityCircleCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      circle.name,
+                      (circle['name'] as String? ?? 'Reading circle').trim(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -781,17 +779,17 @@ class _CommunityCircleCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '${circle.genre} · ${circle.isPublic ? 'Public' : 'Private'}',
+                      '${(circle['genre'] as String? ?? '').trim()} · ${(circle['isPublic'] as bool? ?? false) ? 'Public' : 'Private'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: AppColors.secondary,
                       ),
                     ),
-                    if (circle.description.isNotEmpty) ...[
+                    if ((circle['description'] as String? ?? '').trim().isNotEmpty) ...[
                       const SizedBox(height: 5),
                       Text(
-                        circle.description,
+                        (circle['description'] as String? ?? '').trim(),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
