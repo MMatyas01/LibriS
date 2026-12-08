@@ -9,6 +9,7 @@ import '../theme/app_colors.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/user_avatar.dart';
 import 'circle_chat_screen.dart';
+import 'edit_reading_circle_screen.dart';
 
 class ReadingCircleDetailsScreen extends StatefulWidget {
   const ReadingCircleDetailsScreen({
@@ -197,6 +198,22 @@ class _ReadingCircleDetailsScreenState
     }
   }
 
+  Future<void> _openEditCircle() async {
+    final ReadingCircle? circle = _circle;
+    if (circle == null || !(_membership?.isOwner ?? false)) return;
+
+    final bool? wasUpdated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => EditReadingCircleScreen(circle: circle),
+      ),
+    );
+
+    if (wasUpdated == true && mounted) {
+      _showMessage('Reading circle updated.');
+      await _loadDetails();
+    }
+  }
+
   Future<void> _openChat() async {
     final ReadingCircle? circle = _circle;
     if (circle == null || _membership == null) return;
@@ -260,7 +277,17 @@ class _ReadingCircleDetailsScreenState
 
     return Scaffold(
       backgroundColor: AppColors.ivory,
-      appBar: AppBar(title: const Text('Reading circle')),
+      appBar: AppBar(
+        title: const Text('Reading circle'),
+        actions: [
+          if (_membership?.isOwner ?? false)
+            IconButton(
+              onPressed: _openEditCircle,
+              tooltip: 'Edit reading circle',
+              icon: const Icon(Icons.edit_outlined),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())

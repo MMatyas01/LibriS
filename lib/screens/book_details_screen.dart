@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'share_book_screen.dart';
+import 'write_review_screen.dart';
 
 import '../theme/app_colors.dart';
 import '../widgets/book_cover.dart';
@@ -51,6 +52,33 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openReviewEditor() async {
+    final Map<String, dynamic> book = widget.bookData;
+
+    final bool? wasSaved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => WriteReviewScreen(
+          bookId: widget.bookId,
+          bookTitle: (book['title'] as String? ?? 'Unknown Title').trim(),
+          bookAuthor: (book['author'] as String? ?? 'Unknown Author').trim(),
+          bookCoverUrl: (book['coverUrl'] as String?)?.trim(),
+        ),
+      ),
+    );
+
+    if (wasSaved == true && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Your review was saved.'),
+          ),
+        );
+
+      setState(() {});
+    }
   }
 
   Future<void> _addToLibrary() async {
@@ -244,32 +272,37 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
             ),
             SizedBox(height: screenHeight * 0.03),
 
-            if (widget.onNavigateToTab != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12.0),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      widget.onNavigateToTab!(3);
-                    },
-                    icon: const Icon(Icons.forum_outlined,
-                        color: AppColors.forest),
-                    label: const Text(
-                      'Write a review in Community',
-                      style: TextStyle(
-                          color: AppColors.forest, fontWeight: FontWeight.bold),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _openReviewEditor,
+                  icon: const Icon(
+                    Icons.rate_review_outlined,
+                    color: AppColors.forest,
+                  ),
+                  label: const Text(
+                    'Write or edit your review',
+                    style: TextStyle(
+                      color: AppColors.forest,
+                      fontWeight: FontWeight.bold,
                     ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AppColors.forest),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(
+                      color: AppColors.forest,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                 ),
               ),
+            ),
 
             if (_status == null)
               SizedBox(

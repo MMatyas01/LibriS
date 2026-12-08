@@ -7,9 +7,7 @@ import 'create_reading_circle_screen.dart';
 import 'reading_circle_details_screen.dart';
 
 class ReadingCirclesScreen extends StatefulWidget {
-  const ReadingCirclesScreen({
-    super.key,
-  });
+  const ReadingCirclesScreen({super.key});
 
   @override
   State<ReadingCirclesScreen> createState() => _ReadingCirclesScreenState();
@@ -19,9 +17,7 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
   final ReadingCircleService _circleService = ReadingCircleService();
 
   bool _isLoading = true;
-
   List<ReadingCircle> _myCircles = <ReadingCircle>[];
-
   List<ReadingCircle> _publicCircles = <ReadingCircle>[];
 
   @override
@@ -31,60 +27,33 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
   }
 
   Future<void> _loadCircles() async {
-    if (mounted) {
-      setState(() {
-        _isLoading = true;
-      });
-    }
+    if (mounted) setState(() => _isLoading = true);
 
     try {
-      final List<dynamic> results = await Future.wait<dynamic>(
-        <Future<dynamic>>[
-          _circleService.getCurrentUserCircles(),
-          _circleService.getPublicCircles(),
-        ],
-      );
+      final List<dynamic> results = await Future.wait<dynamic>([
+        _circleService.getCurrentUserCircles(),
+        _circleService.getPublicCircles(),
+      ]);
 
-      final List<ReadingCircle> myCircles = results[0] as List<ReadingCircle>;
-
+      final List<ReadingCircle> myCircles =
+          results[0] as List<ReadingCircle>;
       final List<ReadingCircle> allPublicCircles =
           results[1] as List<ReadingCircle>;
+      final Set<String> myCircleIds =
+          myCircles.map((circle) => circle.id).toSet();
 
-      final Set<String> myCircleIds = myCircles
-          .map(
-            (ReadingCircle circle) => circle.id,
-          )
-          .toSet();
-
-      final List<ReadingCircle> availablePublicCircles = allPublicCircles
-          .where(
-            (ReadingCircle circle) => !myCircleIds.contains(
-              circle.id,
-            ),
-          )
-          .toList();
-
-      if (!mounted) {
-        return;
-      }
-
+      if (!mounted) return;
       setState(() {
         _myCircles = myCircles;
-        _publicCircles = availablePublicCircles;
+        _publicCircles = allPublicCircles
+            .where((circle) => !myCircleIds.contains(circle.id))
+            .toList();
         _isLoading = false;
       });
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _isLoading = false;
-      });
-
-      _showMessage(
-        _readableError(error),
-      );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showMessage(_readableError(error));
     }
   }
 
@@ -94,152 +63,89 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
         builder: (_) => const CreateReadingCircleScreen(),
       ),
     );
-
-    if (wasCreated == true && mounted) {
-      await _loadCircles();
-    }
+    if (wasCreated == true && mounted) await _loadCircles();
   }
 
-  Future<void> _openCircle(
-    ReadingCircle circle,
-  ) async {
+  Future<void> _openCircle(ReadingCircle circle) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => ReadingCircleDetailsScreen(
-          circleId: circle.id,
-        ),
+        builder: (_) => ReadingCircleDetailsScreen(circleId: circle.id),
       ),
     );
-
-    if (mounted) {
-      await _loadCircles();
-    }
+    if (mounted) await _loadCircles();
   }
 
-  Future<void> _joinCircle(
-    ReadingCircle circle,
-  ) async {
+  Future<void> _joinCircle(ReadingCircle circle) async {
     try {
-      await _circleService.joinPublicCircle(
-        circle.id,
-      );
-
-      if (!mounted) {
-        return;
-      }
-
-      _showMessage(
-        'You joined ${circle.name}.',
-      );
-
+      await _circleService.joinPublicCircle(circle.id);
+      if (!mounted) return;
+      _showMessage('You joined ${circle.name}.');
       await _loadCircles();
     } catch (error) {
-      if (mounted) {
-        _showMessage(
-          _readableError(error),
-        );
-      }
+      if (mounted) _showMessage(_readableError(error));
     }
   }
 
-  String _readableError(
-    Object error,
-  ) {
+  String _readableError(Object error) {
     final String message = error.toString();
-
-    if (message.contains(
-      'permission-denied',
-    )) {
-      return 'You do not have permission '
-          'to access this reading circle.';
+    if (message.contains('permission-denied')) {
+      return 'You do not have permission to access reading circles.';
     }
-
-    if (message.startsWith(
-      'Bad state: ',
-    )) {
-      return message.replaceFirst(
-        'Bad state: ',
-        '',
-      );
+    if (message.startsWith('Bad state: ')) {
+      return message.replaceFirst('Bad state: ', '');
     }
-
-    if (message.startsWith(
-      'Invalid argument(s): ',
-    )) {
-      return message.replaceFirst(
-        'Invalid argument(s): ',
-        '',
-      );
-    }
-
     return 'Unable to load reading circles.';
   }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-        ),
-      );
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.ivory,
-      appBar: AppBar(
-        title: const Text(
-          'Reading circles',
-        ),
-      ),
+      appBar: AppBar(title: const Text('Reading circles')),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'create_reading_circle_fab',
         onPressed: _openCreateCircle,
         backgroundColor: AppColors.forest,
         foregroundColor: AppColors.white,
-        icon: const Icon(
-          Icons.group_add_outlined,
-        ),
-        label: const Text(
-          'Create circle',
-        ),
+        icon: const Icon(Icons.group_add_outlined),
+        label: const Text('Create circle'),
       ),
       body: SafeArea(
         child: LayoutBuilder(
-          builder: (
-            BuildContext context,
-            BoxConstraints constraints,
-          ) {
-            final bool isWide = constraints.maxWidth > constraints.maxHeight;
-
-            final double widthFactor = isWide ? 0.62 : 1.0;
-
-            final double horizontalPadding = constraints.maxWidth * 0.055;
-
+          builder: (context, constraints) {
+            final bool isPortrait =
+                constraints.maxHeight >= constraints.maxWidth;
+            final double contentWidth =
+                constraints.maxWidth * (isPortrait ? 1.0 : 0.58);
+            final double horizontalPadding =
+                contentWidth * (isPortrait ? 0.055 : 0.025);
             final double verticalSpacing = constraints.maxHeight * 0.025;
 
             if (_isLoading) {
-              return const Center(
-                child: CircularProgressIndicator(),
-              );
+              return const Center(child: CircularProgressIndicator());
             }
 
             return RefreshIndicator(
               onRefresh: _loadCircles,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  verticalSpacing,
-                  horizontalPadding,
-                  constraints.maxHeight * 0.12,
-                ),
-                child: FractionallySizedBox(
-                  widthFactor: widthFactor,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: contentWidth,
+                  height: constraints.maxHeight,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      verticalSpacing,
+                      horizontalPadding,
+                      constraints.maxHeight * 0.14,
+                    ),
                     children: [
                       Text(
                         'Read together',
@@ -251,82 +157,56 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
                               fontWeight: FontWeight.w600,
                             ),
                       ),
-                      SizedBox(
-                        height: verticalSpacing * 0.35,
-                      ),
+                      SizedBox(height: verticalSpacing * 0.35),
                       Text(
-                        'Join readers with similar interests, '
-                        'discuss books, and share recommendations.',
+                        'Join readers with similar interests, discuss books, and share recommendations.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                               color: AppColors.secondary,
                               height: 1.4,
                             ),
                       ),
-                      SizedBox(
-                        height: verticalSpacing,
-                      ),
+                      SizedBox(height: verticalSpacing),
                       _SectionHeader(
                         title: 'Your circles',
                         count: _myCircles.length,
                       ),
-                      SizedBox(
-                        height: verticalSpacing * 0.5,
-                      ),
+                      SizedBox(height: verticalSpacing * 0.5),
                       if (_myCircles.isEmpty)
                         const _EmptyCircleCard(
                           icon: Icons.groups_outlined,
                           title: 'No reading circles yet',
-                          description: 'Join a public circle or '
-                              'create your own.',
+                          description: 'Join a public circle or create your own.',
                         )
                       else
                         ..._myCircles.map(
-                          (
-                            ReadingCircle circle,
-                          ) {
-                            return _CircleCard(
-                              circle: circle,
-                              isMember: true,
-                              onOpen: () {
-                                _openCircle(circle);
-                              },
-                              onJoin: null,
-                            );
-                          },
+                          (circle) => _CircleCard(
+                            circle: circle,
+                            isMember: true,
+                            onOpen: () => _openCircle(circle),
+                            onJoin: null,
+                          ),
                         ),
-                      SizedBox(
-                        height: verticalSpacing * 1.2,
-                      ),
+                      SizedBox(height: verticalSpacing * 1.2),
                       _SectionHeader(
                         title: 'Discover public circles',
                         count: _publicCircles.length,
                       ),
-                      SizedBox(
-                        height: verticalSpacing * 0.5,
-                      ),
+                      SizedBox(height: verticalSpacing * 0.5),
                       if (_publicCircles.isEmpty)
                         const _EmptyCircleCard(
                           icon: Icons.travel_explore_outlined,
                           title: 'No public circles found',
-                          description: 'New public reading circles '
-                              'will appear here.',
+                          description:
+                              'New public reading circles will appear here.',
                         )
                       else
                         ..._publicCircles.map(
-                          (
-                            ReadingCircle circle,
-                          ) {
-                            return _CircleCard(
-                              circle: circle,
-                              isMember: false,
-                              onOpen: () {
-                                _openCircle(circle);
-                              },
-                              onJoin: () {
-                                _joinCircle(circle);
-                              },
-                            );
-                          },
+                          (circle) => _CircleCard(
+                            circle: circle,
+                            isMember: false,
+                            onOpen: () => _openCircle(circle),
+                            onJoin: () => _joinCircle(circle),
+                          ),
                         ),
                     ],
                   ),
@@ -341,10 +221,7 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({
-    required this.title,
-    required this.count,
-  });
+  const _SectionHeader({required this.title, required this.count});
 
   final String title;
   final int count;
@@ -364,10 +241,7 @@ class _SectionHeader extends StatelessWidget {
         ),
         if (count > 0)
           Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 5,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: AppColors.sage,
               borderRadius: BorderRadius.circular(20),
@@ -401,15 +275,11 @@ class _CircleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(
-        bottom: 12,
-      ),
+      margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: AppColors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppColors.inputBorder,
-        ),
+        border: Border.all(color: AppColors.inputBorder),
       ),
       child: InkWell(
         onTap: onOpen,
@@ -453,9 +323,7 @@ class _CircleCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            const SizedBox(
-                              width: 8,
-                            ),
+                            const SizedBox(width: 8),
                             Icon(
                               circle.isPublic
                                   ? Icons.public_outlined
@@ -465,9 +333,7 @@ class _CircleCard extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(
-                          height: 5,
-                        ),
+                        const SizedBox(height: 5),
                         Text(
                           circle.genre,
                           style: const TextStyle(
@@ -496,7 +362,6 @@ class _CircleCard extends StatelessWidget {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _CircleLabel(
                     icon: circle.isPublic
@@ -512,39 +377,40 @@ class _CircleCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      isMember ? 'You are a member' : 'Open to view details',
-                      style: TextStyle(
-                        color:
-                            isMember ? AppColors.forest : AppColors.secondary,
-                        fontWeight:
-                            isMember ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (onJoin != null)
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 48),
-                          ),
-                          onPressed: onJoin,
-                          child: const Text('Join'),
+              if (onJoin == null)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        isMember ? 'You are a member' : 'Open details',
+                        style: TextStyle(
+                          color: isMember
+                              ? AppColors.forest
+                              : AppColors.secondary,
+                          fontWeight:
+                              isMember ? FontWeight.w600 : FontWeight.w400,
                         ),
                       ),
-                    )
-                  else
+                    ),
                     const Icon(
                       Icons.chevron_right,
                       color: AppColors.secondary,
                     ),
-                ],
-              ),
+                  ],
+                )
+              else
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IntrinsicWidth(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                      ),
+                      onPressed: onJoin,
+                      child: const Text('Join'),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -554,10 +420,7 @@ class _CircleCard extends StatelessWidget {
 }
 
 class _CircleLabel extends StatelessWidget {
-  const _CircleLabel({
-    required this.icon,
-    required this.text,
-  });
+  const _CircleLabel({required this.icon, required this.text});
 
   final IconData icon;
   final String text;
@@ -565,10 +428,7 @@ class _CircleLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: AppColors.ivory,
         borderRadius: BorderRadius.circular(20),
@@ -576,11 +436,7 @@ class _CircleLabel extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 15,
-            color: AppColors.forest,
-          ),
+          Icon(icon, size: 15, color: AppColors.forest),
           const SizedBox(width: 5),
           Text(
             text,
@@ -614,17 +470,11 @@ class _EmptyCircleCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppColors.inputBorder,
-        ),
+        border: Border.all(color: AppColors.inputBorder),
       ),
       child: Column(
         children: [
-          Icon(
-            icon,
-            size: 40,
-            color: AppColors.forest,
-          ),
+          Icon(icon, size: 40, color: AppColors.forest),
           const SizedBox(height: 12),
           Text(
             title,

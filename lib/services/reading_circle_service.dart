@@ -126,6 +126,49 @@ class ReadingCircleService {
     }
   }
 
+  Future<void> updateCircle({
+    required ReadingCircle circle,
+    required String name,
+    required String description,
+    required String genre,
+    required bool isPublic,
+    String? activeBookId,
+  }) async {
+    final User user = _requireCurrentUser();
+
+    if (!circle.isOwnedBy(user.uid)) {
+      throw StateError('Only the circle owner can edit this reading circle.');
+    }
+
+    final String normalizedName = name.trim();
+    final String normalizedDescription = description.trim();
+    final String normalizedGenre = genre.trim();
+    final String? normalizedBookId =
+        activeBookId?.trim().isNotEmpty == true ? activeBookId!.trim() : null;
+
+    _validateCircle(
+      name: normalizedName,
+      description: normalizedDescription,
+      genre: normalizedGenre,
+    );
+
+    if (normalizedBookId != null) {
+      final DocumentSnapshot<Map<String, dynamic>> bookSnapshot =
+          await _firestore.collection('books').doc(normalizedBookId).get();
+      if (!bookSnapshot.exists) {
+        throw StateError('The selected book does not exist.');
+      }
+    }
+
+    await _circles.doc(circle.id).update(<String, dynamic>{
+      'name': normalizedName,
+      'description': normalizedDescription,
+      'genre': normalizedGenre,
+      'activeBookId': normalizedBookId,
+      'isPublic': isPublic,
+    });
+  }
+
   Future<List<ReadingCircle>> getPublicCircles() async {
     _requireCurrentUser();
 
