@@ -1,9 +1,8 @@
+// lib/screens/reading_circle_details_screen.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../models/circle_member.dart';
-import '../models/reading_circle.dart';
 import '../services/reading_circle_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/book_cover.dart';
@@ -31,10 +30,10 @@ class _ReadingCircleDetailsScreenState
 
   bool _isLoading = true;
   bool _isChangingMembership = false;
-  ReadingCircle? _circle;
-  CircleMember? _membership;
-  List<_MemberView> _members = <_MemberView>[];
-  _BookView? _activeBook;
+  Map<String, dynamic>? _circle;
+  Map<String, dynamic>? _membership;
+  List<Map<String, dynamic>> _members = <Map<String, dynamic>>[];
+  Map<String, dynamic>? _activeBook;
 
   @override
   void initState() {
@@ -46,15 +45,16 @@ class _ReadingCircleDetailsScreenState
     if (mounted) setState(() => _isLoading = true);
 
     try {
-      final ReadingCircle? circle =
+      final Map<String, dynamic>? circle =
           await _circleService.getCircle(widget.circleId);
       if (circle == null) {
         throw StateError('The reading circle does not exist.');
       }
 
-      CircleMember? membership;
+      Map<String, dynamic>? membership;
       try {
-        membership = await _circleService.getCurrentUserMembership(circle.id);
+        membership =
+            await _circleService.getCurrentUserMembership(circle['id'] as String);
       } on FirebaseException {
         membership = null;
       }
@@ -62,51 +62,51 @@ class _ReadingCircleDetailsScreenState
       final String? currentUserId = FirebaseAuth.instance.currentUser?.uid;
       if (membership == null &&
           currentUserId != null &&
-          circle.ownerId == currentUserId) {
-        membership = CircleMember(
-          id: _circleService.membershipDocumentId(
-            circleId: circle.id,
+          circle['ownerId'] == currentUserId) {
+        membership = {
+          'id': _circleService.membershipDocumentId(
+            circleId: circle['id'] as String,
             userId: currentUserId,
           ),
-          circleId: circle.id,
-          userId: currentUserId,
-          role: CircleMemberRole.owner,
-          joinedAt: circle.createdAt,
-        );
+          'circleId': circle['id'],
+          'userId': currentUserId,
+          'role': 'owner',
+          'joinedAt': circle['createdAt'],
+        };
       }
 
-      List<CircleMember> loadedMembers = <CircleMember>[];
+      List<Map<String, dynamic>> loadedMembers = <Map<String, dynamic>>[];
       try {
-        if (circle.isPublic || membership != null) {
-          loadedMembers = await _circleService.getCircleMembers(circle.id);
+        if (circle['isPublic'] as bool? ?? false || membership != null) {
+          loadedMembers = await _circleService.getCircleMembers(circle['id'] as String);
         }
       } on FirebaseException {
-        loadedMembers = <CircleMember>[];
+        loadedMembers = <Map<String, dynamic>>[];
       }
 
       if (membership != null &&
-          !loadedMembers.any((member) => member.userId == membership!.userId)) {
+          !loadedMembers.any((member) => member['userId'] == membership!['userId'])) {
         loadedMembers.add(membership);
       }
 
-      final List<_MemberView> members = await Future.wait(
+      final List<Map<String, dynamic>> members = await Future.wait(
         loadedMembers.map(_buildMemberView),
       );
 
-      _BookView? activeBook;
-      if (circle.activeBookId != null) {
+      Map<String, dynamic>? activeBook;
+      if (circle['activeBookId'] != null) {
         final DocumentSnapshot<Map<String, dynamic>> bookSnapshot =
             await _firestore
                 .collection('books')
-                .doc(circle.activeBookId)
+                .doc(circle['activeBookId'] as String)
                 .get();
         final Map<String, dynamic>? data = bookSnapshot.data();
         if (data != null) {
-          activeBook = _BookView(
-            title: (data['title'] as String? ?? 'Unknown book').trim(),
-            author: (data['author'] as String? ?? 'Unknown author').trim(),
-            coverUrl: (data['coverUrl'] as String? ?? '').trim(),
-          );
+          activeBook = {
+            'title': (data['title'] as String? ?? 'Unknown book').trim(),
+            'author': (data['author'] as String? ?? 'Unknown author').trim(),
+            'coverUrl': (data['coverUrl'] as String? ?? '').trim(),
+          };
         }
       }
 
@@ -125,34 +125,34 @@ class _ReadingCircleDetailsScreenState
     }
   }
 
-  Future<_MemberView> _buildMemberView(CircleMember member) async {
+  Future<Map<String, dynamic>> _buildMemberView(Map<String, dynamic> member) async {
     try {
       final DocumentSnapshot<Map<String, dynamic>> snapshot =
-          await _firestore.collection('users').doc(member.userId).get();
+          await _firestore.collection('users').doc(member['userId'] as String).get();
       final Map<String, dynamic>? data = snapshot.data();
-      return _MemberView(
-        member: member,
-        username: (data?['username'] as String? ?? 'Reader').trim(),
-        profileImage: (data?['profileImage'] as String? ?? '').trim(),
-      );
+      return {
+        'member': member,
+        'username': (data?['username'] as String? ?? 'Reader').trim(),
+        'profileImage': (data?['profileImage'] as String? ?? '').trim(),
+      };
     } catch (_) {
-      return _MemberView(
-        member: member,
-        username: 'Reader',
-        profileImage: '',
-      );
+      return {
+        'member': member,
+        'username': 'Reader',
+        'profileImage': '',
+      };
     }
   }
 
   Future<void> _joinCircle() async {
-    final ReadingCircle? circle = _circle;
+    final Map<String, dynamic>? circle = _circle;
     if (circle == null || _isChangingMembership) return;
     setState(() => _isChangingMembership = true);
 
     try {
-      await _circleService.joinPublicCircle(circle.id);
+      await _circleService.joinCircle(circle['id'] as String);
       if (!mounted) return;
-      _showMessage('You joined ${circle.name}.');
+      _showMessage('You joined ${circle['name']}.');
       await _loadDetails();
     } catch (error) {
       if (mounted) _showMessage(_readableError(error));
@@ -162,14 +162,14 @@ class _ReadingCircleDetailsScreenState
   }
 
   Future<void> _leaveCircle() async {
-    final ReadingCircle? circle = _circle;
+    final Map<String, dynamic>? circle = _circle;
     if (circle == null || _isChangingMembership) return;
 
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Leave reading circle'),
-        content: Text('Leave ${circle.name}?'),
+        content: Text('Leave ${circle['name']}?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -187,9 +187,9 @@ class _ReadingCircleDetailsScreenState
     setState(() => _isChangingMembership = true);
 
     try {
-      await _circleService.leaveCircle(circle.id);
+      await _circleService.leaveCircle(circle['id'] as String);
       if (!mounted) return;
-      _showMessage('You left ${circle.name}.');
+      _showMessage('You left ${circle['name']}.');
       await _loadDetails();
     } catch (error) {
       if (mounted) _showMessage(_readableError(error));
@@ -199,8 +199,8 @@ class _ReadingCircleDetailsScreenState
   }
 
   Future<void> _openEditCircle() async {
-    final ReadingCircle? circle = _circle;
-    if (circle == null || !(_membership?.isOwner ?? false)) return;
+    final Map<String, dynamic>? circle = _circle;
+    if (circle == null || _membership?['role'] != 'owner') return;
 
     final bool? wasUpdated = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
@@ -215,14 +215,14 @@ class _ReadingCircleDetailsScreenState
   }
 
   Future<void> _openChat() async {
-    final ReadingCircle? circle = _circle;
+    final Map<String, dynamic>? circle = _circle;
     if (circle == null || _membership == null) return;
 
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => CircleChatScreen(
-          circleId: circle.id,
-          circleName: circle.name,
+          circleId: circle['id'] as String,
+          circleName: circle['name'] as String? ?? 'Reading circle',
         ),
       ),
     );
@@ -243,13 +243,13 @@ class _ReadingCircleDetailsScreenState
     return parts.isNotEmpty ? parts.first[0].toUpperCase() : 'US';
   }
 
-  String _roleLabel(CircleMemberRole role) {
+  String _roleLabel(String role) {
     switch (role) {
-      case CircleMemberRole.owner:
+      case 'owner':
         return 'Owner';
-      case CircleMemberRole.moderator:
+      case 'moderator':
         return 'Moderator';
-      case CircleMemberRole.member:
+      default:
         return 'Member';
     }
   }
@@ -273,14 +273,14 @@ class _ReadingCircleDetailsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final ReadingCircle? circle = _circle;
+    final Map<String, dynamic>? circle = _circle;
 
     return Scaffold(
       backgroundColor: AppColors.ivory,
       appBar: AppBar(
         title: const Text('Reading circle'),
         actions: [
-          if (_membership?.isOwner ?? false)
+          if (_membership?['role'] == 'owner')
             IconButton(
               onPressed: _openEditCircle,
               tooltip: 'Edit reading circle',
@@ -322,9 +322,9 @@ class _ReadingCircleDetailsScreenState
                                 _CircleHeader(circle: circle),
                                 SizedBox(height: verticalGap),
                                 Text(
-                                  circle.description.isEmpty
+                                  (circle['description'] as String? ?? '').trim().isEmpty
                                       ? 'No description provided.'
-                                      : circle.description,
+                                      : (circle['description'] as String).trim(),
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodyLarge
@@ -351,10 +351,11 @@ class _ReadingCircleDetailsScreenState
                                 ],
                                 if (_membership == null)
                                   FilledButton.icon(
-                                    onPressed: circle.isPublic &&
-                                            !_isChangingMembership
-                                        ? _joinCircle
-                                        : null,
+                                    onPressed:
+                                        (circle['isPublic'] as bool? ?? false) &&
+                                                !_isChangingMembership
+                                            ? _joinCircle
+                                            : null,
                                     icon: _isChangingMembership
                                         ? const SizedBox.square(
                                             dimension: 20,
@@ -365,7 +366,7 @@ class _ReadingCircleDetailsScreenState
                                           )
                                         : const Icon(Icons.group_add_outlined),
                                     label: Text(
-                                      circle.isPublic
+                                      (circle['isPublic'] as bool? ?? false)
                                           ? 'Join reading circle'
                                           : 'Invitation required',
                                     ),
@@ -376,7 +377,7 @@ class _ReadingCircleDetailsScreenState
                                     icon: const Icon(Icons.forum_outlined),
                                     label: const Text('Open group chat'),
                                   ),
-                                  if (!_membership!.isOwner) ...[
+                                  if (_membership?['role'] != 'owner') ...[
                                     SizedBox(height: verticalGap * 0.5),
                                     OutlinedButton.icon(
                                       onPressed: _isChangingMembership
@@ -419,10 +420,10 @@ class _ReadingCircleDetailsScreenState
                                 else
                                   ..._members.map(
                                     (view) => _MemberCard(
-                                      username: view.username,
-                                      profileImage: view.profileImage,
-                                      initials: _initials(view.username),
-                                      role: _roleLabel(view.member.role),
+                                      username: view['username'] as String? ?? 'Reader',
+                                      profileImage: view['profileImage'] as String? ?? '',
+                                      initials: _initials(view['username'] as String? ?? 'Reader'),
+                                      role: _roleLabel((view['member'] as Map<String, dynamic>)['role'] as String? ?? 'member'),
                                     ),
                                   ),
                               ],
@@ -440,10 +441,14 @@ class _ReadingCircleDetailsScreenState
 
 class _CircleHeader extends StatelessWidget {
   const _CircleHeader({required this.circle});
-  final ReadingCircle circle;
+  final Map<String, dynamic> circle;
 
   @override
   Widget build(BuildContext context) {
+    final String name = (circle['name'] as String? ?? 'Reading circle').trim();
+    final String genre = (circle['genre'] as String? ?? '').trim();
+    final bool isPublic = circle['isPublic'] as bool? ?? false;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -466,7 +471,7 @@ class _CircleHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                circle.name,
+                name,
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       color: AppColors.charcoal,
                       fontWeight: FontWeight.w700,
@@ -477,12 +482,12 @@ class _CircleHeader extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _Label(icon: Icons.category_outlined, text: circle.genre),
+                  _Label(icon: Icons.category_outlined, text: genre),
                   _Label(
-                    icon: circle.isPublic
+                    icon: isPublic
                         ? Icons.public_outlined
                         : Icons.lock_outline,
-                    text: circle.isPublic ? 'Public' : 'Private',
+                    text: isPublic ? 'Public' : 'Private',
                   ),
                 ],
               ),
@@ -496,10 +501,14 @@ class _CircleHeader extends StatelessWidget {
 
 class _ActiveBookCard extends StatelessWidget {
   const _ActiveBookCard({required this.book});
-  final _BookView book;
+  final Map<String, dynamic> book;
 
   @override
   Widget build(BuildContext context) {
+    final String title = (book['title'] as String? ?? 'Unknown book').trim();
+    final String author = (book['author'] as String? ?? 'Unknown author').trim();
+    final String coverUrl = (book['coverUrl'] as String? ?? '').trim();
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -510,7 +519,7 @@ class _ActiveBookCard extends StatelessWidget {
       child: Row(
         children: [
           BookCover(
-            imageUrl: book.coverUrl.isEmpty ? null : book.coverUrl,
+            imageUrl: coverUrl.isEmpty ? null : coverUrl,
             width: 68,
             borderRadius: 8,
           ),
@@ -520,7 +529,7 @@ class _ActiveBookCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  book.title,
+                  title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -531,7 +540,7 @@ class _ActiveBookCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  book.author,
+                  author,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: AppColors.secondary),
@@ -652,28 +661,4 @@ class _InformationCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _MemberView {
-  const _MemberView({
-    required this.member,
-    required this.username,
-    required this.profileImage,
-  });
-
-  final CircleMember member;
-  final String username;
-  final String profileImage;
-}
-
-class _BookView {
-  const _BookView({
-    required this.title,
-    required this.author,
-    required this.coverUrl,
-  });
-
-  final String title;
-  final String author;
-  final String coverUrl;
 }

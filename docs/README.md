@@ -14,8 +14,6 @@
 
 ### Képernyők (Screens)
 
-A képernyők a felhasználói folyamat (user flow) sorrendjében vannak listázva:
-
 1. [Splash Screen](screens/01_splash.md)
 2. [Login](screens/02_login.md)
 3. [Register](screens/03_register.md)
@@ -37,3 +35,10 @@ A képernyők a felhasználói folyamat (user flow) sorrendjében vannak listáz
 19. [Chat](screens/19_chat.md)
 20. [My Reviews](screens/20_my_reviews.md)
 21. [Share Book](screens/21_share_book.md)
+22. [Community](screens/22_community.md)
+23. [Reading Circles](screens/23_reading_circles.md)
+24. [Reading Circle Details](screens/24_reading_circle_details.md)
+25. [Edit Reading Circle](screens/25_edit_reading_circle.md)
+26. [Circle Chat](screens/26_circle_chat.md)
+27. [Create Reading Circle](screens/27_create_reading_circle.md)
+28. [Community Reviews](screens/28_community_reviews.md)

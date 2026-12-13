@@ -1,3 +1,4 @@
+// lib/screens/profile_screen.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -267,7 +268,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 reviews: _reviews.length,
                               ),
                               const SizedBox(height: 28),
-                              // ÚJ: Latest review szekció
+                              // Latest review szekció
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
@@ -566,10 +567,13 @@ class _ProfileActions extends StatelessWidget {
           child: UnreadMessagesBadge(
             top: -7,
             right: -7,
-            child: OutlinedButton.icon(
-              onPressed: onMessages,
-              icon: const Icon(Icons.chat_bubble_outline, size: 18),
-              label: const Text('Messages'),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onMessages,
+                icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                label: const Text('Messages'),
+              ),
             ),
           ),
         ),
