@@ -35,3 +35,4 @@ A közösségi funkciók központi képernyője: olvasók keresése, olvasói k�
 
 ![Community Screen](../screenshots/22_community1.png)
 ![Community Screen](../screenshots/22_community2.png)
+![Community Screen](../screenshots/22_community3.png)
