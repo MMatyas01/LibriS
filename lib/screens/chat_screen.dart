@@ -335,7 +335,6 @@ class _ChatScreenState extends State<ChatScreen> {
                                 final bool isOwn =
                                     message['senderId'] == currentUserId;
 
-                                // ÚJ: A type helyett a bookId meglétét vizsgáljuk
                                 final bool isBookMessage =
                                     message['bookId'] != null;
 
@@ -396,74 +395,82 @@ class _MessageBubble extends StatelessWidget {
       alignment: isOwn ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
         onLongPress: onLongPress,
-        child: Container(
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: EdgeInsets.fromLTRB(
-            isBookMessage ? 8 : 14,
-            isBookMessage ? 8 : 10,
-            isBookMessage ? 8 : 14,
-            8,
-          ),
-          decoration: BoxDecoration(
-            color: isOwn ? AppColors.forest : AppColors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(16),
-              topRight: const Radius.circular(16),
-              bottomLeft: Radius.circular(isOwn ? 16 : 4),
-              bottomRight: Radius.circular(isOwn ? 4 : 16),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: EdgeInsets.fromLTRB(
+              isBookMessage ? 8 : 14,
+              isBookMessage ? 8 : 10,
+              isBookMessage ? 8 : 14,
+              8,
             ),
-            border: isOwn
-                ? null
-                : Border.all(
-                    color: AppColors.inputBorder,
-                  ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: isBookMessage
-                    ? _SharedBookCard(
-                        message: message,
-                        isOwn: isOwn,
-                        onTap: onBookTap,
-                      )
-                    : Text(
-                        message['content'] as String? ?? '',
-                        style: TextStyle(
-                          color: isOwn ? AppColors.white : AppColors.charcoal,
-                          height: 1.35,
-                        ),
-                      ),
+            decoration: BoxDecoration(
+              color: isOwn ? AppColors.forest : AppColors.white,
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(16),
+                topRight: const Radius.circular(16),
+                bottomLeft: Radius.circular(isOwn ? 16 : 4),
+                bottomRight: Radius.circular(isOwn ? 4 : 16),
               ),
-              const SizedBox(height: 5),
-              Row(
+              border: isOwn
+                  ? null
+                  : Border.all(color: AppColors.inputBorder),
+            ),
+            child: IntrinsicWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    formattedTime,
-                    style: TextStyle(
-                      color: isOwn
-                          ? AppColors.white.withValues(alpha: 0.72)
-                          : AppColors.secondary,
-                      fontSize: 11,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: isBookMessage
+                        ? _SharedBookCard(
+                            message: message,
+                            isOwn: isOwn,
+                            onTap: onBookTap,
+                          )
+                        : Text(
+                            message['content'] as String? ?? '',
+                            style: TextStyle(
+                              color: isOwn ? AppColors.white : AppColors.charcoal,
+                              height: 1.35,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 5),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          formattedTime,
+                          style: TextStyle(
+                            color: isOwn
+                                ? AppColors.white.withValues(alpha: 0.72)
+                                : AppColors.secondary,
+                            fontSize: 11,
+                          ),
+                        ),
+                        if (isOwn) ...[
+                          const SizedBox(width: 4),
+                          Icon(
+                            message['isRead'] == true
+                                ? Icons.done_all
+                                : Icons.done,
+                            size: 15,
+                            color: message['isRead'] == true
+                                ? AppColors.sage
+                                : AppColors.white.withValues(alpha: 0.72),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  if (isOwn) ...[
-                    const SizedBox(width: 4),
-                    Icon(
-                      message['isRead'] == true ? Icons.done_all : Icons.done,
-                      size: 15,
-                      color: message['isRead'] == true
-                          ? AppColors.sage
-                          : AppColors.white.withValues(alpha: 0.72),
-                    ),
-                  ],
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),

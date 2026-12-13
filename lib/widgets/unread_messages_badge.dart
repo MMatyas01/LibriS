@@ -1,75 +1,60 @@
+// lib/widgets/unread_messages_badge.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
 
 class UnreadMessagesBadge extends StatelessWidget {
   const UnreadMessagesBadge({
     super.key,
     required this.child,
-    this.showZero = false,
-    this.top = -6,
-    this.right = -8,
+    this.top = -4,
+    this.right = -4,
   });
 
   final Widget child;
-  final bool showZero;
   final double top;
   final double right;
 
   @override
   Widget build(BuildContext context) {
-    final String? userId = FirebaseAuth.instance.currentUser?.uid;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return child;
 
-    if (userId == null) {
-      return child;
-    }
-
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('messages')
-          .where('receiverId', isEqualTo: userId)
+          .where('receiverId', isEqualTo: user.uid)
+          .where('isRead', isEqualTo: false)
           .snapshots(),
       builder: (context, snapshot) {
-        final int unreadCount = snapshot.data?.docs.where((document) {
-              return document.data()['isRead'] != true;
-            }).length ??
-            0;
-
-        if (unreadCount == 0 && !showZero) {
-          return child;
-        }
+        final int unreadCount = snapshot.data?.docs.length ?? 0;
 
         return Stack(
-          fit: StackFit.passthrough,
           clipBehavior: Clip.none,
           children: [
             child,
-            Positioned(
-              top: top,
-              right: right,
-              child: Container(
-                constraints: const BoxConstraints(
-                  minWidth: 18,
-                  minHeight: 18,
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.red.shade700,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white, width: 1.5),
-                ),
-                child: Text(
-                  unreadCount > 99 ? '99+' : '$unreadCount',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    height: 1,
+            if (unreadCount > 0)
+              Positioned(
+                top: top,
+                right: right,
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: const BoxDecoration(
+                    color: AppColors.error,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    unreadCount > 9 ? '9+' : '$unreadCount',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         );
       },

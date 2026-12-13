@@ -1,3 +1,4 @@
+// lib/screens/create_reading_circle_screen.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
@@ -32,7 +33,6 @@ class _CreateReadingCircleScreenState
     'Other',
   ];
 
-  bool _isPublic = true;
   bool _isSaving = false;
   bool _isLoadingBooks = true;
   String _selectedGenre = _genres.first;
@@ -95,7 +95,6 @@ class _CreateReadingCircleScreenState
         name: _nameController.text,
         description: _descriptionController.text,
         genre: _selectedGenre,
-        isPublic: _isPublic,
         activeBookId: _selectedBookId,
       );
       if (!mounted) return;
@@ -264,14 +263,6 @@ class _CreateReadingCircleScreenState
                                   setState(() => _selectedBookId = value);
                                 },
                         ),
-                      SizedBox(height: verticalGap),
-                      _VisibilityCard(
-                        isPublic: _isPublic,
-                        enabled: !_isSaving,
-                        onChanged: (value) {
-                          setState(() => _isPublic = value);
-                        },
-                      ),
                       SizedBox(height: verticalGap * 1.2),
                       FilledButton.icon(
                         onPressed: _isSaving ? null : _createCircle,
@@ -295,67 +286,6 @@ class _CreateReadingCircleScreenState
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-class _VisibilityCard extends StatelessWidget {
-  const _VisibilityCard({
-    required this.isPublic,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final bool isPublic;
-  final bool enabled;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.inputBorder),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isPublic ? Icons.public_outlined : Icons.lock_outline,
-            color: AppColors.forest,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isPublic ? 'Public circle' : 'Private circle',
-                  style: const TextStyle(
-                    color: AppColors.charcoal,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isPublic
-                      ? 'Anyone can find and join. Only members can read the group chat.'
-                      : 'Only existing members can find it. Owners and moderators add new members.',
-                  style: const TextStyle(
-                    color: AppColors.secondary,
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Switch(
-            value: isPublic,
-            onChanged: enabled ? onChanged : null,
-          ),
-        ],
       ),
     );
   }

@@ -1,6 +1,6 @@
+// lib/screens/reading_circles_screen.dart
 import 'package:flutter/material.dart';
 
-import '../models/reading_circle.dart';
 import '../services/reading_circle_service.dart';
 import '../theme/app_colors.dart';
 import 'create_reading_circle_screen.dart';
@@ -17,8 +17,9 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
   final ReadingCircleService _circleService = ReadingCircleService();
 
   bool _isLoading = true;
-  List<ReadingCircle> _myCircles = <ReadingCircle>[];
-  List<ReadingCircle> _publicCircles = <ReadingCircle>[];
+  List<Map<String, dynamic>> _circles = <Map<String, dynamic>>[];
+  // ÚJ: A felhasználó szerepköre körönként ('owner' vagy 'member')
+  Map<String, String> _myRoles = <String, String>{};
 
   @override
   void initState() {
@@ -31,23 +32,38 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
 
     try {
       final List<dynamic> results = await Future.wait<dynamic>([
+        _circleService.getAllCircles(),
         _circleService.getCurrentUserCircles(),
-        _circleService.getPublicCircles(),
       ]);
 
-      final List<ReadingCircle> myCircles =
-          results[0] as List<ReadingCircle>;
-      final List<ReadingCircle> allPublicCircles =
-          results[1] as List<ReadingCircle>;
-      final Set<String> myCircleIds =
-          myCircles.map((circle) => circle.id).toSet();
+      final List<Map<String, dynamic>> allCircles =
+          results[0] as List<Map<String, dynamic>>;
+      final List<Map<String, dynamic>> myCircles =
+          results[1] as List<Map<String, dynamic>>;
+
+      // ÚJ: A saját körök szerepköreinek meghatározása
+      final Map<String, String> myRoles = <String, String>{};
+
+      for (final circle in myCircles) {
+        final String circleId = circle['id'] as String? ?? '';
+        if (circleId.isEmpty) continue;
+
+        try {
+          final membership =
+              await _circleService.getCurrentUserMembership(circleId);
+          if (membership != null) {
+            final role = (membership['role'] as String? ?? 'member').trim();
+            myRoles[circleId] = role;
+          }
+        } catch (_) {
+          // Ha nem sikerül lekérni a tagságot, hagyjuk ki
+        }
+      }
 
       if (!mounted) return;
       setState(() {
-        _myCircles = myCircles;
-        _publicCircles = allPublicCircles
-            .where((circle) => !myCircleIds.contains(circle.id))
-            .toList();
+        _circles = allCircles;
+        _myRoles = myRoles;
         _isLoading = false;
       });
     } catch (error) {
@@ -66,20 +82,22 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
     if (wasCreated == true && mounted) await _loadCircles();
   }
 
-  Future<void> _openCircle(ReadingCircle circle) async {
+  Future<void> _openCircle(Map<String, dynamic> circle) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => ReadingCircleDetailsScreen(circleId: circle.id),
+        builder: (_) => ReadingCircleDetailsScreen(
+          circleId: (circle['id'] as String? ?? '').trim(),
+        ),
       ),
     );
     if (mounted) await _loadCircles();
   }
 
-  Future<void> _joinCircle(ReadingCircle circle) async {
+  Future<void> _joinCircle(Map<String, dynamic> circle) async {
     try {
-      await _circleService.joinPublicCircle(circle.id);
+      await _circleService.joinCircle(circle['id'] as String? ?? '');
       if (!mounted) return;
-      _showMessage('You joined ${circle.name}.');
+      _showMessage('You joined ${circle['name']}.');
       await _loadCircles();
     } catch (error) {
       if (mounted) _showMessage(_readableError(error));
@@ -166,48 +184,28 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
                             ),
                       ),
                       SizedBox(height: verticalSpacing),
-                      _SectionHeader(
-                        title: 'Your circles',
-                        count: _myCircles.length,
-                      ),
-                      SizedBox(height: verticalSpacing * 0.5),
-                      if (_myCircles.isEmpty)
+                      if (_circles.isEmpty)
                         const _EmptyCircleCard(
                           icon: Icons.groups_outlined,
                           title: 'No reading circles yet',
-                          description: 'Join a public circle or create your own.',
+                          description: 'Create your own circle to get started.',
                         )
                       else
-                        ..._myCircles.map(
-                          (circle) => _CircleCard(
+                        ..._circles.map((circle) {
+                          final String circleId =
+                              circle['id'] as String? ?? '';
+                          final String? role = _myRoles[circleId];
+                          final bool isOwner = role == 'owner';
+                          final bool isMember = role != null && !isOwner;
+
+                          return _CircleCard(
                             circle: circle,
-                            isMember: true,
-                            onOpen: () => _openCircle(circle),
-                            onJoin: null,
-                          ),
-                        ),
-                      SizedBox(height: verticalSpacing * 1.2),
-                      _SectionHeader(
-                        title: 'Discover public circles',
-                        count: _publicCircles.length,
-                      ),
-                      SizedBox(height: verticalSpacing * 0.5),
-                      if (_publicCircles.isEmpty)
-                        const _EmptyCircleCard(
-                          icon: Icons.travel_explore_outlined,
-                          title: 'No public circles found',
-                          description:
-                              'New public reading circles will appear here.',
-                        )
-                      else
-                        ..._publicCircles.map(
-                          (circle) => _CircleCard(
-                            circle: circle,
-                            isMember: false,
+                            isOwner: isOwner,
+                            isMember: isMember,
                             onOpen: () => _openCircle(circle),
                             onJoin: () => _joinCircle(circle),
-                          ),
-                        ),
+                          );
+                        }),
                     ],
                   ),
                 ),
@@ -220,60 +218,28 @@ class _ReadingCirclesScreenState extends State<ReadingCirclesScreen> {
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, required this.count});
-
-  final String title;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            title,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  color: AppColors.charcoal,
-                  fontWeight: FontWeight.w600,
-                ),
-          ),
-        ),
-        if (count > 0)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: AppColors.sage,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              '$count',
-              style: const TextStyle(
-                color: AppColors.forest,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 class _CircleCard extends StatelessWidget {
   const _CircleCard({
     required this.circle,
+    required this.isOwner,
     required this.isMember,
     required this.onOpen,
     required this.onJoin,
   });
 
-  final ReadingCircle circle;
+  final Map<String, dynamic> circle;
+  final bool isOwner;
   final bool isMember;
   final VoidCallback onOpen;
-  final VoidCallback? onJoin;
+  final VoidCallback onJoin;
 
   @override
   Widget build(BuildContext context) {
+    final String name = (circle['name'] as String? ?? 'Reading circle').trim();
+    final String genre = (circle['genre'] as String? ?? '').trim();
+    final String description = (circle['description'] as String? ?? '').trim();
+    final bool hasActiveBook = circle['activeBookId'] != null;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -309,33 +275,19 @@ class _CircleCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                circle.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: AppColors.charcoal,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Icon(
-                              circle.isPublic
-                                  ? Icons.public_outlined
-                                  : Icons.lock_outline,
-                              size: 18,
-                              color: AppColors.secondary,
-                            ),
-                          ],
+                        Text(
+                          name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.charcoal,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         const SizedBox(height: 5),
                         Text(
-                          circle.genre,
+                          genre,
                           style: const TextStyle(
                             color: AppColors.forest,
                             fontWeight: FontWeight.w600,
@@ -346,10 +298,10 @@ class _CircleCard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (circle.description.isNotEmpty) ...[
+              if (description.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Text(
-                  circle.description,
+                  description,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -363,32 +315,35 @@ class _CircleCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _CircleLabel(
-                    icon: circle.isPublic
-                        ? Icons.public_outlined
-                        : Icons.lock_outline,
-                    text: circle.isPublic ? 'Public circle' : 'Private circle',
-                  ),
-                  if (circle.activeBookId != null)
+                  if (hasActiveBook)
                     const _CircleLabel(
                       icon: Icons.menu_book_outlined,
                       text: 'Currently reading',
                     ),
+                  if (isOwner)
+                    const _CircleLabel(
+                      icon: Icons.star_outline,
+                      text: 'Owner',
+                    ),
+                  if (isMember)
+                    const _CircleLabel(
+                      icon: Icons.check_circle_outline,
+                      text: 'Member',
+                    ),
                 ],
               ),
               const SizedBox(height: 14),
-              if (onJoin == null)
+              if (isOwner || isMember)
                 Row(
                   children: [
                     Expanded(
                       child: Text(
-                        isMember ? 'You are a member' : 'Open details',
+                        isOwner ? 'You are the owner' : 'You are a member',
                         style: TextStyle(
-                          color: isMember
-                              ? AppColors.forest
-                              : AppColors.secondary,
-                          fontWeight:
-                              isMember ? FontWeight.w600 : FontWeight.w400,
+                          color: isOwner
+                              ? AppColors.terracotta
+                              : AppColors.forest,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),

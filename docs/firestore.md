@@ -35,7 +35,6 @@ A könyvekhez írt értékelések.
 - `text` (String): A vélemény szövege.
 - `createdAt` (Timestamp), `updatedAt` (Timestamp).
 - `likedBy` (Array<String>): Azon felhasználók UID-jai, akik lájkolták. A lájkok számát a tömb hossza adja.
-- `seenByReviewOwnerAt` (Timestamp | null): A review tulajdonosa látta-e már a legutóbbi kommentet (badge-hez). *(Megjegyzés: ez a mező a review_comments-ben van, de itt is szerepel a teljesség kedvéért.)*
 
 ### `review_comments`
 
@@ -54,7 +53,7 @@ A felhasználók közötti üzenetváltás (szöveges és könyv megosztás).
 - `senderId` (String): Küldő UID-ja.
 - `receiverId` (String): Címzett UID-ja.
 - `content` (String): Az üzenet szövege (max. 2000 karakter). Könyv megosztás esetén üres string.
-- `sentAt` (Timestamp): Küldés időpontja.
+- `sentAt` (Timestamp): Küldés időpontja (a kliens `Timestamp.now()`-val állítja be).
 - `isRead` (Boolean): Olvasott-e az üzenet.
 - `bookId` (String | null): Megosztott könyv ID-ja (csak könyv megosztás esetén).
 
@@ -74,6 +73,35 @@ A felhasználók közötti üzenetváltás (szöveges és könyv megosztás).
 - `reviewedAt` (Timestamp | null): Az elbírálás időpontja (amíg nincs elbírálva, addig null).
 - `adminNote` (String): Az adminisztrátor megjegyzése (alapértelmezetten üres string).
 - `seenByUserAt` (Timestamp | null): A felhasználó látta-e már az elbírálást (badge-hez).
+
+### `reading_circles`
+
+Olvasói körök (Reading Circles) adatai.
+
+- `name` (String): A kör neve (3-80 karakter).
+- `description` (String): A kör leírása (max. 500 karakter).
+- `genre` (String): A kör műfaja (max. 80 karakter).
+- `ownerId` (String): A kör tulajdonosának UID-ja.
+- `activeBookId` (String | null): Az aktuálisan olvasott könyv ID-ja (opcionális).
+- `createdAt` (Timestamp): A kör létrehozásának időpontja.
+
+### `circle_members`
+
+Az olvasói körök tagsági viszonyai. A dokumentum azonosítója a `{circleId}_{userId}` formátumot követi.
+
+- `circleId` (String): A kör ID-ja.
+- `userId` (String): A tag UID-ja.
+- `role` (String): 'owner', 'moderator' vagy 'member'.
+- `joinedAt` (Timestamp): A csatlakozás időpontja.
+
+### `circle_messages`
+
+Az olvasói körökön belüli csoportos chat üzenetei.
+
+- `circleId` (String): A kör ID-ja.
+- `senderId` (String): A küldő UID-ja.
+- `content` (String): Az üzenet szövege (max. 2000 karakter).
+- `sentAt` (Timestamp): A küldés időpontja.
 
 ---
 
@@ -280,17 +308,7 @@ service cloud.firestore {
       allow update, delete:
           if isCurrentUser(userId);
 
-      allow read: if isCurrentUser(userId)
-                  || (
-                    isSignedIn()
-                    && isPublicUser(
-                      request.auth.uid
-                    )
-                    && resource.data.get(
-                      'accountVisibility',
-                      'private'
-                    ) == 'public'
-                  );
+      allow read: if isSignedIn();
     }
 
     /*
@@ -302,28 +320,31 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
               && request.resource.data.keys().hasOnly([
-                'reviewId',
                 'userId',
+                'bookId',
+                'rating',
                 'text',
                 'createdAt',
-                'updatedAt',
-                'seenByReviewOwnerAt'
+                'updatedAt'
               ])
               && request.resource.data.userId
                   == request.auth.uid
-              && reviewExists(
-                request.resource.data.reviewId
+              && userExists(
+                request.resource.data.userId
               )
+              && bookExists(
+                request.resource.data.bookId
+              )
+              && request.resource.data.rating
+                  is int
+              && request.resource.data.rating >= 1
+              && request.resource.data.rating <= 5
               && request.resource.data.text
                   is string
               && request.resource.data.text.size()
                   > 0
               && request.resource.data.text.size()
-                  <= 1000
-              && request.resource.data.get(
-                'seenByReviewOwnerAt',
-                null
-              ) == null;
+                  <= 2000;
 
       allow update: if isSignedIn()
               && (
@@ -425,6 +446,7 @@ service cloud.firestore {
 
     /*
      * Private messages
+     * MÓDOSÍTVA: sentAt kötelezően timestamp, és a request.time-hoz közeli érték.
      */
 
     match /messages/{messageId} {
@@ -469,6 +491,12 @@ service cloud.firestore {
                         <= 2000
                     && request.resource.data.isRead
                         == false
+                    && request.resource.data.sentAt
+                        is timestamp
+                    && request.resource.data.sentAt
+                        >= request.time - duration.value(5, 'm')
+                    && request.resource.data.sentAt
+                        <= request.time
                     && (
                       !('bookId' in request.resource.data)
                       || (
@@ -503,14 +531,7 @@ service cloud.firestore {
      */
 
     match /reading_circles/{circleId} {
-      allow read: if isSignedIn()
-                  && (
-                    resource.data.isPublic
-                        == true
-                    || isCurrentUserCircleMember(
-                      circleId
-                    )
-                  );
+      allow read: if isSignedIn();
 
       allow create: if isSignedIn()
                     && request.resource.data.keys().hasOnly([
@@ -519,7 +540,6 @@ service cloud.firestore {
                       'genre',
                       'ownerId',
                       'activeBookId',
-                      'isPublic',
                       'createdAt'
                     ])
                     && request.resource.data.keys().hasAll([
@@ -528,7 +548,6 @@ service cloud.firestore {
                       'genre',
                       'ownerId',
                       'activeBookId',
-                      'isPublic',
                       'createdAt'
                     ])
                     && request.resource.data.ownerId
@@ -549,8 +568,6 @@ service cloud.firestore {
                         > 0
                     && request.resource.data.genre.size()
                         <= 80
-                    && request.resource.data.isPublic
-                        is bool
                     && request.resource.data.createdAt
                         == request.time
                     && (
@@ -574,7 +591,6 @@ service cloud.firestore {
                       'genre',
                       'ownerId',
                       'activeBookId',
-                      'isPublic',
                       'createdAt'
                     ])
                     && request.resource.data.ownerId
@@ -597,8 +613,6 @@ service cloud.firestore {
                         > 0
                     && request.resource.data.genre.size()
                         <= 80
-                    && request.resource.data.isPublic
-                        is bool
                     && (
                       request.resource.data.activeBookId
                           == null
@@ -618,9 +632,6 @@ service cloud.firestore {
 
     /*
      * Reading Circle memberships
-     *
-     * Document ID:
-     * {circleId}_{userId}
      */
 
     match /circle_members/{membershipId} {
@@ -630,14 +641,6 @@ service cloud.firestore {
                         == resource.data.userId
                     || isCircleAdmin(
                       resource.data.circleId
-                    )
-                    || (
-                      circleExists(
-                        resource.data.circleId
-                      )
-                      && circleData(
-                        resource.data.circleId
-                      ).isPublic == true
                     )
                     || isCurrentUserCircleMember(
                       resource.data.circleId
@@ -684,9 +687,6 @@ service cloud.firestore {
                       (
                         request.resource.data.userId
                             == request.auth.uid
-                        && circleData(
-                          request.resource.data.circleId
-                        ).isPublic == true
                         && circleData(
                           request.resource.data.circleId
                         ).ownerId != request.auth.uid
@@ -749,17 +749,13 @@ service cloud.firestore {
                     && request.resource.data.keys().hasOnly([
                       'circleId',
                       'senderId',
-                      'type',
                       'content',
-                      'bookId',
                       'sentAt'
                     ])
                     && request.resource.data.keys().hasAll([
                       'circleId',
                       'senderId',
-                      'type',
                       'content',
-                      'bookId',
                       'sentAt'
                     ])
                     && request.resource.data.senderId
@@ -776,36 +772,9 @@ service cloud.firestore {
                     && request.resource.data.content
                         is string
                     && request.resource.data.content.size()
-                        <= 2000
-                    && (
-                      request.resource.data.type
-                          == 'text'
-                      || request.resource.data.type
-                          == 'book'
-                    )
-                    && (
-                      request.resource.data.type
-                          != 'text'
-                      || (
-                        request.resource.data.content.size()
-                            > 0
-                        && request.resource.data.bookId
-                            == null
-                      )
-                    )
-                    && (
-                      request.resource.data.type
-                          != 'book'
-                      || (
-                        request.resource.data.bookId
-                            is string
-                        && request.resource.data.bookId.size()
-                            > 0
-                        && bookExists(
-                          request.resource.data.bookId
-                        )
-                      )
-                    );
+                        > 0
+                    && request.resource.data.content.size()
+                        <= 2000;
 
       allow update: if false;
 

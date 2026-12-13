@@ -1,14 +1,14 @@
+// lib/screens/edit_reading_circle_screen.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../models/reading_circle.dart';
 import '../services/reading_circle_service.dart';
 import '../theme/app_colors.dart';
 
 class EditReadingCircleScreen extends StatefulWidget {
   const EditReadingCircleScreen({super.key, required this.circle});
 
-  final ReadingCircle circle;
+  final Map<String, dynamic> circle;
 
   @override
   State<EditReadingCircleScreen> createState() =>
@@ -34,24 +34,22 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
   late final TextEditingController _nameController;
   late final TextEditingController _descriptionController;
   late String _selectedGenre;
-  late bool _isPublic;
   String? _selectedBookId;
 
   bool _isLoadingBooks = true;
   bool _isSaving = false;
-  List<_BookOption> _books = <_BookOption>[];
+  List<Map<String, dynamic>> _books = <Map<String, dynamic>>[];
 
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.circle.name);
+    _nameController = TextEditingController(text: widget.circle['name'] as String? ?? '');
     _descriptionController =
-        TextEditingController(text: widget.circle.description);
-    _selectedGenre = _genres.contains(widget.circle.genre)
-        ? widget.circle.genre
+        TextEditingController(text: widget.circle['description'] as String? ?? '');
+    _selectedGenre = _genres.contains(widget.circle['genre'])
+        ? widget.circle['genre'] as String
         : 'Other';
-    _isPublic = widget.circle.isPublic;
-    _selectedBookId = widget.circle.activeBookId;
+    _selectedBookId = widget.circle['activeBookId'] as String?;
     _loadBooks();
   }
 
@@ -66,18 +64,18 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
     try {
       final QuerySnapshot<Map<String, dynamic>> snapshot =
           await FirebaseFirestore.instance.collection('books').get();
-      final List<_BookOption> books = snapshot.docs.map((document) {
+      final List<Map<String, dynamic>> books = snapshot.docs.map((document) {
         final Map<String, dynamic> data = document.data();
-        return _BookOption(
-          id: document.id,
-          title: (data['title'] as String? ?? 'Unknown book').trim(),
-          author: (data['author'] as String? ?? 'Unknown author').trim(),
-        );
+        return {
+          'id': document.id,
+          'title': (data['title'] as String? ?? 'Unknown book').trim(),
+          'author': (data['author'] as String? ?? 'Unknown author').trim(),
+        };
       }).toList()
         ..sort(
-          (first, second) => first.title
+          (first, second) => (first['title'] as String)
               .toLowerCase()
-              .compareTo(second.title.toLowerCase()),
+              .compareTo((second['title'] as String).toLowerCase()),
         );
 
       if (!mounted) return;
@@ -104,7 +102,6 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
         name: _nameController.text,
         description: _descriptionController.text,
         genre: _selectedGenre,
-        isPublic: _isPublic,
         activeBookId: _selectedBookId,
       );
 
@@ -241,9 +238,9 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
                               ),
                               ..._books.map(
                                 (book) => DropdownMenuItem<String?>(
-                                  value: book.id,
+                                  value: book['id'] as String,
                                   child: Text(
-                                    '${book.title} · ${book.author}',
+                                    '${book['title']} · ${book['author']}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -256,14 +253,6 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
                                     setState(() => _selectedBookId = value);
                                   },
                           ),
-                        SizedBox(height: verticalGap),
-                        _VisibilityCard(
-                          isPublic: _isPublic,
-                          enabled: !_isSaving,
-                          onChanged: (value) {
-                            setState(() => _isPublic = value);
-                          },
-                        ),
                         SizedBox(height: verticalGap * 1.2),
                         FilledButton.icon(
                           onPressed: _isSaving ? null : _saveChanges,
@@ -291,77 +280,4 @@ class _EditReadingCircleScreenState extends State<EditReadingCircleScreen> {
       ),
     );
   }
-}
-
-class _VisibilityCard extends StatelessWidget {
-  const _VisibilityCard({
-    required this.isPublic,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final bool isPublic;
-  final bool enabled;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.inputBorder),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isPublic ? Icons.public_outlined : Icons.lock_outline,
-            color: AppColors.forest,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isPublic ? 'Public circle' : 'Private circle',
-                  style: const TextStyle(
-                    color: AppColors.charcoal,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isPublic
-                      ? 'Anyone can find and join this circle.'
-                      : 'Only existing members can find this circle.',
-                  style: const TextStyle(
-                    color: AppColors.secondary,
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Switch(
-            value: isPublic,
-            onChanged: enabled ? onChanged : null,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BookOption {
-  const _BookOption({
-    required this.id,
-    required this.title,
-    required this.author,
-  });
-
-  final String id;
-  final String title;
-  final String author;
 }

@@ -1,3 +1,4 @@
+// lib/widgets/bottom_navbar.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -89,84 +90,84 @@ class _ProfileIconWithBadge extends StatelessWidget {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return child;
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('messages')
-          .where('receiverId', isEqualTo: user.uid)
-          .where('isRead', isEqualTo: false)
-          .snapshots(),
+    // 1. Olvasatlan üzenetek
+    final messagesStream = FirebaseFirestore.instance
+        .collection('messages')
+        .where('receiverId', isEqualTo: user.uid)
+        .where('isRead', isEqualTo: false)
+        .snapshots()
+        .map((snap) => snap.docs.length);
+
+    // 2. elbírálások (book_requests)
+    final requestsStream = FirebaseFirestore.instance
+        .collection('book_requests')
+        .where('userId', isEqualTo: user.uid)
+        .snapshots()
+        .map((snap) {
+      return snap.docs.where((doc) {
+        final data = doc.data();
+        final reviewed = data['reviewedAt'] as Timestamp?;
+        final seen = data['seenByUserAt'] as Timestamp?;
+        if (reviewed == null) return false;
+        if (seen == null) return true;
+        return seen.compareTo(reviewed) < 0;
+      }).length;
+    });
+
+    // 3. kommentek a saját review-khoz
+    final reviewsStream = FirebaseFirestore.instance
+        .collection('reviews')
+        .where('userId', isEqualTo: user.uid)
+        .snapshots()
+        .asyncMap((reviewsSnap) async {
+      if (reviewsSnap.docs.isEmpty) return 0;
+      final myReviewIds = reviewsSnap.docs.map((d) => d.id).toSet();
+
+      final commentsSnap = await FirebaseFirestore.instance
+          .collection('review_comments')
+          .where('reviewId', whereIn: myReviewIds.toList())
+          .get();
+
+      return commentsSnap.docs.where((doc) {
+        final data = doc.data();
+        final commentUserId = data['userId'] as String?;
+        final seenAt = data['seenByReviewOwnerAt'];
+        return commentUserId != user.uid && seenAt == null;
+      }).length;
+    });
+
+    return StreamBuilder<int>(
+      stream: messagesStream,
       builder: (context, messagesSnapshot) {
-        return StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('book_requests')
-              .where('userId', isEqualTo: user.uid)
-              .snapshots(),
+        return StreamBuilder<int>(
+          stream: requestsStream,
           builder: (context, requestsSnapshot) {
-            return StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('reviews')
-                  .where('userId', isEqualTo: user.uid)
-                  .snapshots(),
+            return StreamBuilder<int>(
+              stream: reviewsStream,
               builder: (context, reviewsSnapshot) {
-                return StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('review_comments')
-                      .snapshots(),
-                  builder: (context, commentsSnapshot) {
-                    // 1. Üzenetek
-                    final int unreadMsgs = messagesSnapshot.data?.docs.length ?? 0;
+                final int totalCount =
+                    (messagesSnapshot.data ?? 0) +
+                    (requestsSnapshot.data ?? 0) +
+                    (reviewsSnapshot.data ?? 0);
 
-                    // 2. Kérések
-                    final int unseenRequests = requestsSnapshot.data?.docs.where((doc) {
-                          final data = doc.data() as Map<String, dynamic>;
-                          final reviewed = data['reviewedAt'] as Timestamp?;
-                          final seen = data['seenByUserAt'] as Timestamp?;
-                          if (reviewed == null) return false;
-                          if (seen == null) return true;
-                          return seen.compareTo(reviewed) < 0;
-                        }).length ??
-                        0;
-
-                    // 3. Review kommentek
-                    int unseenReviewComments = 0;
-                    if (reviewsSnapshot.data != null && commentsSnapshot.data != null) {
-                      final myReviewIds = reviewsSnapshot.data!.docs.map((d) => d.id).toSet();
-                      
-                      unseenReviewComments = commentsSnapshot.data!.docs.where((doc) {
-                        final data = doc.data() as Map<String, dynamic>;
-                        final reviewId = data['reviewId'] as String?;
-                        final commentUserId = data['userId'] as String?;
-                        final seenAt = data['seenByReviewOwnerAt'];
-
-                        // A saját review-mhoz tartozik, NEM én írtam, és még nem láttam (seenByReviewOwnerAt null)
-                        return myReviewIds.contains(reviewId) && 
-                               commentUserId != user.uid && 
-                               seenAt == null;
-                      }).length;
-                    }
-
-                    final int totalCount = unreadMsgs + unseenRequests + unseenReviewComments;
-
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        child,
-                        if (totalCount > 0)
-                          Positioned(
-                            top: -4,
-                            right: -4,
-                            child: Container(
-                              width: 10,
-                              height: 10,
-                              decoration: const BoxDecoration(
-                                color: Colors.red,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    child,
+                    if (totalCount > 0)
+                      Positioned(
+                        top: -4,
+                        right: -4,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: const BoxDecoration(
+                            color: Colors.red,
+                            shape: BoxShape.circle,
                           ),
-                      ],
-                    );
-                  },
+                        ),
+                      ),
+                  ],
                 );
               },
             );

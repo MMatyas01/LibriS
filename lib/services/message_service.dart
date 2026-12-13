@@ -50,7 +50,7 @@ class MessageService {
       'senderId': user.uid,
       'receiverId': normalizedReceiverId,
       'content': normalizedContent,
-      'sentAt': FieldValue.serverTimestamp(),
+      'sentAt': Timestamp.now(),
       'isRead': false,
     });
 
@@ -81,7 +81,7 @@ class MessageService {
       'receiverId': normalizedReceiverId,
       'content': '',
       'bookId': normalizedBookId,
-      'sentAt': FieldValue.serverTimestamp(),
+      'sentAt': Timestamp.now(),
       'isRead': false,
     });
 

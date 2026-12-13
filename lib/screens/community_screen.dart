@@ -1,3 +1,4 @@
+// lib/screens/community_screen.dart
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,9 +11,11 @@ import '../theme/app_colors.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
 import 'messages_screen.dart';
+import 'privacy_settings_screen.dart';
 import 'reading_circle_details_screen.dart';
 import 'reading_circles_screen.dart';
 import 'review_details_screen.dart';
+import 'community_reviews_screen.dart';
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -34,22 +37,54 @@ class _CommunityScreenState extends State<CommunityScreen> {
   bool _showAllReaders = false;
   String? _errorMessage;
 
+  bool _isUserPublic = true;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSubscription;
+
   List<_CommunityReader> _readers = <_CommunityReader>[];
   List<_CommunityReview> _reviews = <_CommunityReview>[];
   List<Map<String, dynamic>> _circles = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _searchResults = <Map<String, dynamic>>[];
 
+  final GlobalKey _searchBarKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
+    _listenToUserVisibility();
     _loadCommunity();
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _userSubscription?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _listenToUserVisibility() {
+    final user = _firebaseAuth.currentUser;
+    if (user == null) return;
+
+    _userSubscription = _firestore
+        .collection('users')
+        .doc(user.uid)
+        .snapshots()
+        .listen((snapshot) {
+      if (!snapshot.exists) return;
+
+      final isPublic = snapshot.data()?['accountVisibility'] != 'private';
+
+      if (mounted && isPublic != _isUserPublic) {
+        setState(() {
+          _isUserPublic = isPublic;
+        });
+
+        if (isPublic) {
+          _loadCommunity();
+        }
+      }
+    });
   }
 
   Future<void> _loadCommunity() async {
@@ -67,14 +102,23 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
 
     try {
+      final userDoc = await _firestore.collection('users').doc(currentUserId).get();
+      final isPublic = userDoc.data()?['accountVisibility'] != 'private';
+
+      if (!isPublic) {
+        if (mounted) {
+          setState(() {
+            _isUserPublic = false;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
       final List<dynamic> results = await Future.wait<dynamic>([
-        _firestore
-            .collection('users')
-            .where('accountVisibility', isEqualTo: 'public')
-            .limit(30)
-            .get(),
+        _firestore.collection('users').limit(30).get(),
         _firestore.collection('reviews').get(),
-        _circleService.getPublicCircles(),
+        _circleService.getAllCircles(),
       ]);
 
       final QuerySnapshot<Map<String, dynamic>> userSnapshot =
@@ -126,8 +170,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   .compareTo(firstDate?.millisecondsSinceEpoch ?? 0);
             });
 
+      // MÓDOSÍTVA: Csak az első 3 review-t dolgozzuk fel a fő képernyőn
       final List<_CommunityReview> reviews = await Future.wait(
-        reviewDocuments.take(10).map((document) async {
+        reviewDocuments.take(3).map((document) async {
           final Map<String, dynamic> review = document.data();
           final String bookId =
               (review['bookId'] as String? ?? '').trim();
@@ -165,6 +210,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             }
           }
 
+          // VISSZAÁLLÍTVA: Anonymous Reader kezelés
           return _CommunityReview(
             id: document.id,
             data: review,
@@ -180,8 +226,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
       }
 
       setState(() {
+        _isUserPublic = true;
         _readers = readers;
-        _reviews = reviews;
+        _reviews = reviews; // Csak 3 review
         _circles = circles.take(3).toList();
         _isLoading = false;
       });
@@ -192,15 +239,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
       setState(() => _isLoading = false);
       _showMessage(error.message ?? 'Unable to load the community.');
-    } catch (_) {
+    } catch (e) {
       if (!mounted) {
         return;
       }
 
       setState(() => _isLoading = false);
-      _showMessage(
-        'An unexpected error occurred while loading the community.',
-      );
+      _showMessage('Error loading community: $e');
     }
   }
 
@@ -291,6 +336,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
         ),
       ),
     );
+    _searchController.clear();
+    setState(() {
+      _searchResults = <Map<String, dynamic>>[];
+    });
   }
 
   Future<void> _openReadingCircles() async {
@@ -331,6 +380,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
+  // ÚJ: Az összes review megnyitása a külön képernyőn
+  Future<void> _openAllReviews() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const CommunityReviewsScreen(),
+      ),
+    );
+
+    if (mounted) {
+      await _loadCommunity();
+    }
+  }
+
   String _initials(String username) {
     final List<String> parts = username
         .trim()
@@ -355,8 +417,79 @@ class _CommunityScreenState extends State<CommunityScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  double _calculateReaderListHeight(double maxHeight, int itemCount) {
+    const double itemHeight = 90.0;
+    final double contentHeight = itemCount * itemHeight;
+    final double maxListHeight = maxHeight * 0.4;
+    return contentHeight < maxListHeight ? contentHeight : maxListHeight;
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!_isLoading && !_isUserPublic) {
+      return Scaffold(
+        backgroundColor: AppColors.ivory,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.lock_outline,
+                    size: 64,
+                    color: AppColors.secondary,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Your account is private',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          color: AppColors.charcoal,
+                          fontWeight: FontWeight.bold,
+                        ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Switch to a public account to access the Community, find readers, and share reviews.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: AppColors.secondary,
+                          height: 1.4,
+                        ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const PrivacySettingsScreen(),
+                        ),
+                      );
+                      if (mounted) _loadCommunity();
+                    },
+                    icon: const Icon(Icons.settings_outlined),
+                    label: const Text('Go to Privacy Settings'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.forest,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final bool isSearchMode = _searchController.text.trim().isNotEmpty;
+
     return Scaffold(
       backgroundColor: AppColors.ivory,
       body: SafeArea(
@@ -368,8 +501,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
             final double widthFactor = isPortrait ? 1 : 0.58;
             final double horizontalPadding =
                 constraints.maxWidth * (isPortrait ? 0.055 : 0.025);
-            final bool isSearchMode =
-                _searchController.text.trim().isNotEmpty;
             final List<_CommunityReader> visibleReaders =
                 _showAllReaders ? _readers : _readers.take(3).toList();
 
@@ -379,133 +510,156 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
             return RefreshIndicator(
               onRefresh: _loadCommunity,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  constraints.maxHeight * 0.025,
-                  horizontalPadding,
-                  constraints.maxHeight * 0.04,
-                ),
-                child: Center(
-                  child: FractionallySizedBox(
-                    widthFactor: widthFactor,
-                    child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _CommunityHeader(onMessages: _openMessages),
-                      SizedBox(height: constraints.maxHeight * 0.025),
-                      TextField(
-                        controller: _searchController,
-                        textInputAction: TextInputAction.search,
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          hintText: 'Search public readers',
-                          prefixIcon: const Icon(Icons.search),
-                          errorText: _errorMessage,
-                          suffixIcon: _isSearching
-                              ? const Padding(
-                                  padding: EdgeInsets.all(14),
-                                  child: SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+              child: Stack(
+                children: [
+                  SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      constraints.maxHeight * 0.025,
+                      horizontalPadding,
+                      constraints.maxHeight * 0.04,
+                    ),
+                    child: Center(
+                      child: FractionallySizedBox(
+                        widthFactor: widthFactor,
+                        child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _CommunityHeader(onMessages: _openMessages),
+                          SizedBox(height: constraints.maxHeight * 0.025),
+                          KeyedSubtree(
+                            key: _searchBarKey,
+                            child: TextField(
+                              controller: _searchController,
+                              textInputAction: TextInputAction.search,
+                              autocorrect: false,
+                              decoration: InputDecoration(
+                                hintText: 'Search by username',
+                                prefixIcon: const Icon(Icons.search),
+                                errorText: _errorMessage,
+                              ),
+                              onChanged: _onSearchChanged,
+                              onSubmitted: (_) => _searchReaders(),
+                            ),
+                          ),
+                          SizedBox(height: constraints.maxHeight * 0.03),
+                          _SectionTitle(
+                            title: 'Find your people',
+                            actionText: _readers.length > 3
+                                ? (_showAllReaders ? 'Show less' : 'See all')
+                                : null,
+                            onAction: _readers.length > 3
+                                ? () {
+                                    setState(() {
+                                      _showAllReaders = !_showAllReaders;
+                                    });
+                                  }
+                                : null,
+                          ),
+                          SizedBox(height: constraints.maxHeight * 0.012),
+                          if (visibleReaders.isEmpty)
+                            const _EmptyCard(
+                              icon: Icons.people_outline,
+                              title: 'No readers yet',
+                              description:
+                                  'Readers will appear here when they join.',
+                            )
+                          else
+                            SizedBox(
+                              height: _calculateReaderListHeight(
+                                constraints.maxHeight,
+                                visibleReaders.length,
+                              ),
+                              child: ListView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: visibleReaders.length,
+                                itemBuilder: (context, index) {
+                                  final reader = visibleReaders[index];
+                                  return _ReaderCard(
+                                    username: reader.username,
+                                    profileImage: reader.profileImage,
+                                    initials: _initials(reader.username),
+                                    readingGoal: reader.readingGoal,
+                                    onMessage: () => _openChat(
+                                      userId: reader.id,
+                                      username: reader.username,
+                                      profileImage: reader.profileImage,
                                     ),
-                                  ),
-                                )
-                              : IconButton(
-                                  onPressed: _searchReaders,
-                                  tooltip: 'Search readers',
-                                  icon: const Icon(Icons.tune),
-                                ),
-                        ),
-                        onChanged: _onSearchChanged,
-                        onSubmitted: (_) => _searchReaders(),
-                      ),
-                      SizedBox(height: constraints.maxHeight * 0.03),
-                      if (isSearchMode)
-                        _buildSearchResults()
-                      else ...[
-                        _SectionTitle(
-                          title: 'Find your people',
-                          actionText: _readers.length > 3
-                              ? (_showAllReaders ? 'Show less' : 'See all')
-                              : null,
-                          onAction: _readers.length > 3
-                              ? () {
-                                  setState(() {
-                                    _showAllReaders = !_showAllReaders;
-                                  });
-                                }
-                              : null,
-                        ),
-                        SizedBox(height: constraints.maxHeight * 0.012),
-                        if (visibleReaders.isEmpty)
-                          const _EmptyCard(
-                            icon: Icons.people_outline,
-                            title: 'No public readers yet',
-                            description:
-                                'Public readers will appear here when they join.',
-                          )
-                        else
-                          ...visibleReaders.map(
-                            (reader) => _ReaderCard(
-                              username: reader.username,
-                              profileImage: reader.profileImage,
-                              initials: _initials(reader.username),
-                              readingGoal: reader.readingGoal,
-                              onMessage: () => _openChat(
-                                userId: reader.id,
-                                username: reader.username,
-                                profileImage: reader.profileImage,
+                                  );
+                                },
                               ),
                             ),
+                          SizedBox(height: constraints.maxHeight * 0.025),
+                          _SectionTitle(
+                            title: 'Reading circles',
+                            actionText: 'See all',
+                            onAction: _openReadingCircles,
                           ),
-                        SizedBox(height: constraints.maxHeight * 0.025),
-                        _SectionTitle(
-                          title: 'Reading circles',
-                          actionText: 'See all',
-                          onAction: _openReadingCircles,
-                        ),
-                        SizedBox(height: constraints.maxHeight * 0.012),
-                        if (_circles.isEmpty)
-                          _ReadingCirclesEmptyCard(
-                            onOpen: _openReadingCircles,
-                          )
-                        else
-                          ..._circles.map(
-                            (circle) => _CommunityCircleCard(
-                              circle: circle,
-                              onTap: () => _openCircle(circle),
+                          SizedBox(height: constraints.maxHeight * 0.012),
+                          if (_circles.isEmpty)
+                            _ReadingCirclesEmptyCard(
+                              onOpen: _openReadingCircles,
+                            )
+                          else
+                            ..._circles.map(
+                              (circle) => _CommunityCircleCard(
+                                circle: circle,
+                                onTap: () => _openCircle(circle),
+                              ),
                             ),
+                          SizedBox(height: constraints.maxHeight * 0.025),
+                          // MÓDOSÍTVA: "See all" gomb a review-khoz
+                          _SectionTitle(
+                            title: 'Between the pages',
+                            actionText: 'See all',
+                            onAction: _openAllReviews, // ÚJ
                           ),
-                        SizedBox(height: constraints.maxHeight * 0.025),
-                        const _SectionTitle(
-                          title: 'Between the pages',
-                          actionText: 'Latest',
-                          onAction: null,
-                        ),
-                        SizedBox(height: constraints.maxHeight * 0.012),
-                        if (_reviews.isEmpty)
-                          const _EmptyCard(
-                            icon: Icons.rate_review_outlined,
-                            title: 'No reviews yet',
-                            description:
-                                'Public reviews will appear here when readers post them.',
-                          )
-                        else
-                          ..._reviews.map(
-                            (review) => _CommunityReviewCard(
-                              review: review,
-                              initials: _initials(review.authorName),
-                              onTap: () => _openReview(review.id),
+                          SizedBox(height: constraints.maxHeight * 0.012),
+                          if (_reviews.isEmpty)
+                            const _EmptyCard(
+                              icon: Icons.rate_review_outlined,
+                              title: 'No reviews yet',
+                              description:
+                                  'Reviews will appear here when readers post them.',
+                            )
+                          else
+                            ..._reviews.map(
+                              (review) => _CommunityReviewCard(
+                                review: review,
+                                initials: _initials(review.authorName),
+                                onTap: () => _openReview(review.id),
+                              ),
                             ),
-                          ),
-                      ],
-                    ],
+                        ],
+                      ),
+                      ),
+                    ),
                   ),
-                ),
-                ),
+                  if (isSearchMode && _searchController.text.trim().isNotEmpty)
+                    Positioned(
+                      top: _getSearchBarBottomOffset(constraints),
+                      left: horizontalPadding + (constraints.maxWidth * (1 - widthFactor) / 2),
+                      right: horizontalPadding + (constraints.maxWidth * (1 - widthFactor) / 2),
+                      child: Material(
+                        elevation: 8,
+                        borderRadius: BorderRadius.circular(12),
+                        color: Colors.transparent,
+                        child: _SearchDropdown(
+                          results: _searchResults,
+                          isSearching: _isSearching,
+                          maxHeight: constraints.maxHeight,
+                          initials: _initials,
+                          onTap: (user) => _openChat(
+                            userId: (user['id'] as String? ?? '').trim(),
+                            username: (user['username'] as String? ?? '').trim(),
+                            profileImage: (user['profileImage'] as String? ?? '').trim(),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             );
           },
@@ -514,41 +668,115 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Widget _buildSearchResults() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _SectionTitle(
-          title: 'Search results',
-          actionText: null,
-          onAction: null,
-        ),
-        const SizedBox(height: 12),
-        if (_searchResults.isEmpty && !_isSearching)
-          const _EmptyCard(
-            icon: Icons.person_search_outlined,
-            title: 'No public reader found',
-            description:
-                'Enter the first two or more characters of a public username.',
-          )
-        else
-          ..._searchResults.map(
-            (user) => _ReaderCard(
-              username: (user['username'] as String? ?? '').trim(),
-              profileImage: (user['profileImage'] as String? ?? '').trim(),
-              initials: _initials((user['username'] as String? ?? '').trim()),
-              readingGoal: null,
-              onMessage: () => _openChat(
-                userId: (user['id'] as String? ?? '').trim(),
-                username: (user['username'] as String? ?? '').trim(),
-                profileImage: (user['profileImage'] as String? ?? '').trim(),
-              ),
-            ),
+  double _getSearchBarBottomOffset(BoxConstraints constraints) {
+    final RenderBox? renderBox = _searchBarKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) {
+      return constraints.maxHeight * 0.025 + 56 + constraints.maxHeight * 0.025;
+    }
+    final double searchBarHeight = renderBox.size.height;
+    final double topPadding = constraints.maxHeight * 0.025;
+    final double headerHeight = 40;
+    return topPadding + headerHeight + topPadding + searchBarHeight + 8;
+  }
+}
+
+// A _SearchDropdown widget (változatlan)
+class _SearchDropdown extends StatelessWidget {
+  const _SearchDropdown({
+    required this.results,
+    required this.isSearching,
+    required this.maxHeight,
+    required this.initials,
+    required this.onTap,
+  });
+
+  final List<Map<String, dynamic>> results;
+  final bool isSearching;
+  final double maxHeight;
+  final String Function(String) initials;
+  final void Function(Map<String, dynamic>) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final double listHeight = (results.length * 70.0).clamp(60.0, maxHeight * 0.35);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.inputBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 12,
+            offset: const Offset(0, 6),
           ),
-      ],
+        ],
+      ),
+      child: isSearching
+          ? const Padding(
+              padding: EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 12),
+                  Text('Searching...'),
+                ],
+              ),
+            )
+          : results.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Text(
+                    'No reader found.',
+                    style: TextStyle(color: AppColors.secondary),
+                  ),
+                )
+              : SizedBox(
+                  height: listHeight,
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: results.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final user = results[index];
+                      final username =
+                          (user['username'] as String? ?? '').trim();
+                      final profileImage =
+                          (user['profileImage'] as String? ?? '').trim();
+
+                      return ListTile(
+                        dense: true,
+                        leading: UserAvatar(
+                          initials: initials(username),
+                          radius: 18,
+                          imageUrl: profileImage.isEmpty ? null : profileImage,
+                        ),
+                        title: Text(
+                          username,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(
+                          Icons.chat_bubble_outline,
+                          size: 18,
+                          color: AppColors.forest,
+                        ),
+                        onTap: () => onTap(user),
+                      );
+                    },
+                  ),
+                ),
     );
   }
 }
+
+// ... (a többi segédosztály változatlan: _CommunityReader, _CommunityReview, _CommunityHeader, _SectionTitle, _ReaderCard, _CommunityCircleCard, _ReadingCirclesEmptyCard, _CommunityReviewCard, _RatingStars, _Metric, _EmptyCard)
 
 class _CommunityReader {
   const _CommunityReader({
@@ -663,8 +891,8 @@ class _ReaderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String description = readingGoal == null || readingGoal == 0
-        ? 'Public reader'
-        : 'Public reader · Goal: $readingGoal books';
+        ? 'Reader'
+        : 'Reading goal: $readingGoal books';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -779,11 +1007,12 @@ class _CommunityCircleCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '${(circle['genre'] as String? ?? '').trim()} · ${(circle['isPublic'] as bool? ?? false) ? 'Public' : 'Private'}',
+                      (circle['genre'] as String? ?? '').trim(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: AppColors.secondary,
+                        color: AppColors.forest,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     if ((circle['description'] as String? ?? '').trim().isNotEmpty) ...[
@@ -847,7 +1076,7 @@ class _ReadingCirclesEmptyCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Join a public circle or create a new group for readers with similar interests.',
+            'Join a circle or create a new group for readers with similar interests.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.secondary,

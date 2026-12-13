@@ -8,8 +8,9 @@ import 'write_review_screen.dart';
 import '../theme/app_colors.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/section_header.dart';
-import '../widgets/review_card.dart'; // ÚJ IMPORT
+import '../widgets/review_card.dart';
 import 'review_details_screen.dart';
+import 'privacy_settings_screen.dart';
 
 class BookDetailsScreen extends StatefulWidget {
   final String bookId;
@@ -32,11 +33,31 @@ class BookDetailsScreen extends StatefulWidget {
 class _BookDetailsScreenState extends State<BookDetailsScreen> {
   bool _isAdding = false;
   late String? _status;
+  bool _isUserPublic = true;
 
   @override
   void initState() {
     super.initState();
     _status = widget.currentStatus;
+    _checkUserVisibility();
+  }
+
+  Future<void> _checkUserVisibility() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final isPublic = doc.data()?['accountVisibility'] != 'private';
+      if (mounted) {
+        setState(() => _isUserPublic = isPublic);
+      }
+    } catch (_) {
+      // Ha hiba van, hagyjuk publikusnak
+    }
   }
 
   Future<void> _shareBook() async {
@@ -233,8 +254,8 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                               Expanded(
                                 child: Text(
                                   count > 0
-                                      ? '${avgRating.toStringAsFixed(1)} · $count ${count == 1 ? 'review' : 'reviews'}'
-                                      : 'None · 0 reviews',
+                                      ? avgRating.toStringAsFixed(1)
+                                      : 'No ratings yet',
                                   style: TextStyle(
                                       color: Colors.grey[700], fontSize: 14),
                                   overflow: TextOverflow.ellipsis,
@@ -272,37 +293,74 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
             ),
             SizedBox(height: screenHeight * 0.03),
 
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _openReviewEditor,
-                  icon: const Icon(
-                    Icons.rate_review_outlined,
-                    color: AppColors.forest,
-                  ),
-                  label: const Text(
-                    'Write or edit your review',
-                    style: TextStyle(
-                      color: AppColors.forest,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(
+            // MÓDOSÍTVA: Csak akkor jelenik meg, ha a felhasználó publikus
+            if (_isUserPublic)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _openReviewEditor,
+                    icon: const Icon(
+                      Icons.rate_review_outlined,
                       color: AppColors.forest,
                     ),
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 14,
+                    label: const Text(
+                      'Write or edit your review',
+                      style: TextStyle(
+                        color: AppColors.forest,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(
+                        color: AppColors.forest,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
                 ),
+              )
+            else
+              // ÚJ: Figyelmeztetés privát felhasználóknak
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.sage.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline, color: AppColors.forest),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Switch to a public account to write reviews in the Community.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const PrivacySettingsScreen(),
+                            ),
+                          );
+                          if (mounted) _checkUserVisibility();
+                        },
+                        child: const Text('Settings'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
 
             if (_status == null)
               SizedBox(
@@ -351,7 +409,6 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
               ),
             SizedBox(height: screenHeight * 0.05),
 
-            // REVIEW-K MEGJELENÍTÉSE AZ ÚJ WIDGETTEL
             StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance
                   .collection('reviews')
@@ -370,16 +427,12 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                   );
                 }
 
-                int reviewCount = 0;
-                if (snapshot.hasData) reviewCount = snapshot.data!.docs.length;
-
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SectionHeader(
                       title: 'Reader reviews',
-                      actionText:
-                          reviewCount > 0 ? 'See all $reviewCount' : null,
+                      actionText: null,
                       onActionTap: () {},
                     ),
                     SizedBox(height: screenHeight * 0.02),
@@ -395,7 +448,6 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                       Column(
                         children: snapshot.data!.docs.take(2).map((doc) {
                           final reviewData = doc.data() as Map<String, dynamic>;
-                          // ÚJ: ReviewCard használata
                           return ReviewCard(
                             reviewId: doc.id,
                             review: reviewData,
