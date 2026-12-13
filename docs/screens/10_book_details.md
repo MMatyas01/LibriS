@@ -38,4 +38,5 @@ Egy kiválasztott könyv részletes adatainak, értékeléseinek és véleménye
 
 ## Screenshotok
 
-![Book Details Screen](../screenshots/10_book_details.png)
+![Book Details Screen](../screenshots/10_book_details1.png)
+![Book Details Screen](../screenshots/10_book_details2.png)
